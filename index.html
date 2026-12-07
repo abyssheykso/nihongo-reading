@@ -67,6 +67,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:10px; background:var(--bg); color:var(--fg-dim); border:1px solid var(--border); }
 .popup-def { padding:10px 12px; background:var(--bg); border-radius:8px; font-size:13.5px; line-height:1.8; min-height:40px; margin-bottom:10px; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
+.popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 .popup-actions { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
 .popup-actions button { flex:1 1 auto; font-size:13px; padding:6px 8px; }
 .popup-links { display:flex; gap:6px; flex-wrap:wrap; border-top:1px dashed var(--border); padding-top:10px; }
@@ -163,6 +164,7 @@ const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&l
 const kataToHira = s => s.replace(/[\u30A1-\u30F6]/g, m => String.fromCharCode(m.charCodeAt(0)-0x60));
 const isKanaOnly = s => /^[\u3040-\u309F\u30A0-\u30FFー]+$/.test(s);
 function toast(msg, ms=2200) { const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden'); clearTimeout(t._timer); t._timer=setTimeout(()=>t.classList.add('hidden'),ms); }
+function stripHtml(html){ const doc=new DOMParser().parseFromString(html||'','text/html'); return (doc.body.textContent||'').replace(/\s+/g,' ').trim(); }
 
 /* ================= 设置 ================= */
 const SETTINGS_KEY = 'jp_reader_settings_v1';
@@ -191,7 +193,7 @@ const state = { tokenizer:null, tokenizerPromise:null, allTokens:[], sentences:[
 function pickVoice(){ if(typeof speechSynthesis==='undefined')return; const vs=speechSynthesis.getVoices(); state.voice=vs.find(v=>/ja[-_]JP/i.test(v.lang))||vs.find(v=>/^ja/i.test(v.lang))||null; }
 if(typeof speechSynthesis!=='undefined'){ speechSynthesis.addEventListener?.('voiceschanged',pickVoice); pickVoice(); }
 
-/* ================= 分词器（已验证可用的组合） ================= */
+/* ================= 分词器 ================= */
 const DICT_BASE = 'https://cdn.jsdelivr.net/npm/@aiktb/kuromoji@1.0.2/dict/';
 async function getTokenizer(){
   if(state.tokenizer) return state.tokenizer;
@@ -298,9 +300,77 @@ function speakWord(text){
   speechSynthesis.speak(u);
 }
 
-/* ================= 小窗（含 Weblio 中文释义） ================= */
+/* ================= 多源释义查询 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
+/** 1) 中文 Wiktionary —— 官方 REST API，支持 CORS，免费免密钥 */
+async function fetchWiktionaryCN(word){
+  const url = `https://zh.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('Wiktionary HTTP '+res.status);
+  const data = await res.json();
+  // 结构：{ langCode: [ { partOfSpeech, definitions:[{definition: html}] } ] }
+  const order = ['zh', 'ja', ...Object.keys(data||{})];
+  const seen = new Set();
+  const parts = [];
+  for(const lang of order){
+    if(seen.has(lang)) continue;
+    seen.add(lang);
+    const groups = data[lang];
+    if(!Array.isArray(groups)) continue;
+    for(const g of groups){
+      const defs = (g.definitions||[])
+        .map(d => stripHtml(d.definition || ''))
+        .filter(Boolean);
+      if(defs.length){
+        const pos = g.partOfSpeech ? `【${g.partOfSpeech}】` : '';
+        parts.push(pos + defs.slice(0,2).join('；'));
+        if(parts.length >= 2) break;
+      }
+    }
+    if(parts.length >= 2) break;
+  }
+  if(!parts.length) throw new Error('Wiktionary 无中文释义');
+  return parts.join(' ');
+}
+
+/** 2) 有道日中接口 —— 非官方网页接口，中文释义覆盖好 */
+async function fetchYoudaoJP(word){
+  const url = `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(word)}&dicts=lang_ja`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('有道 HTTP '+res.status);
+  const data = await res.json();
+  const out = [];
+  // 先按已知路径尝试
+  const wordArr = data?.lang_ja?.simple?.word || data?.simple?.word || [];
+  for(const w of wordArr){
+    for(const tr of (w.trs || [])){
+      for(const t of (tr.tr || [])){
+        const arr = t?.l?.i;
+        if(Array.isArray(arr)) for(const s of arr) if(typeof s==='string' && s.trim()) out.push(s.trim());
+      }
+    }
+  }
+  // 兜底：递归查找形如 l.i 的字符串数组
+  if(!out.length){
+    (function walk(node){
+      if(!node || typeof node!=='object') return;
+      for(const k in node){
+        const v = node[k];
+        if(k==='l' && v && Array.isArray(v.i)){
+          for(const s of v.i) if(typeof s==='string' && s.trim()) out.push(s.trim());
+        } else {
+          walk(v);
+        }
+      }
+    })(data);
+  }
+  const uniq = [...new Set(out)];
+  if(!uniq.length) throw new Error('有道无结果');
+  return uniq.slice(0,4).join('；');
+}
+
+/** 3) Weblio 日中 —— 通过代理抓取页面，作为兜底 */
 async function fetchWeblioDefinition(word){
   const target = `https://cjjc.weblio.jp/content/${encodeURIComponent(word)}`;
   const proxyUrl = PROXY + encodeURIComponent(target);
@@ -309,29 +379,40 @@ async function fetchWeblioDefinition(word){
   const data = await res.json();
   const html = data.contents || '';
   if(!html) throw new Error('未获取到页面内容');
-
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  // Weblio 日中词典的释义通常在这些容器中，按优先级尝试
-  const selectors = [
-    '.content-explanation.jc',
-    '.content-explanation',
-    '.midashigo',
-    '.NetDicBody',
-    '.main_body'
-  ];
+  const selectors = ['.content-explanation.jc','.content-explanation','.midashigo','.NetDicBody','.main_body'];
   for(const sel of selectors){
     const el = doc.querySelector(sel);
     if(el && el.textContent.trim().length > 10){
       return el.textContent.trim().replace(/\s+/g,' ').slice(0,500);
     }
   }
-  // 兜底：取页面中较长的日文/中文段落
   const ps = Array.from(doc.querySelectorAll('p, div'))
     .map(p=>p.textContent.trim())
     .filter(t=>t.length>15 && /[\u4e00-\u9fff\u3040-\u30ff]/.test(t));
-  return ps[0]?.slice(0,500) || '';
+  const fallback = ps[0]?.slice(0,500) || '';
+  if(!fallback) throw new Error('Weblio 未提取到释义');
+  return fallback;
 }
 
+/** 级联查询：Wiktionary → 有道 → Weblio */
+async function fetchDefinition(word){
+  const sources = [
+    ['中文 Wiktionary', fetchWiktionaryCN],
+    ['有道日中',       fetchYoudaoJP],
+    ['Weblio 日中',    fetchWeblioDefinition]
+  ];
+  const errors = [];
+  for(const [name, fn] of sources){
+    try{
+      const text = await fn(word);
+      if(text && text.trim()) return { text: text.trim(), source: name };
+    }catch(e){ errors.push(name+': '+e.message); }
+  }
+  throw new Error('未找到释义（'+errors.join('；')+'）');
+}
+
+/* ================= 小窗 ================= */
 function positionPopup(x,y){
   const p=$('#popup'); const rect=p.getBoundingClientRect(); const pad=12;
   let left=x+14, top=y+14;
@@ -380,20 +461,23 @@ function showPopup(tokIdx,x,y){
   popup.classList.remove('hidden');
   positionPopup(x,y);
 
-  // 异步获取释义
+  // 异步多源查词
   const defEl = popup.querySelector('#popupDef');
-  fetchWeblioDefinition(query)
-    .then(def=>{
-      if(!def){ defEl.innerHTML='<span class="loading">未能提取释义，请点击下方 Weblio 链接查看。</span>'; return; }
-      defEl.textContent = def;
+  const myIdx = tokIdx;
+  fetchDefinition(query)
+    .then(r=>{
+      if(state.allTokens[myIdx]?.surface !== tok.surface) return; // 已切换到别的词，丢弃
+      defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`;
     })
     .catch(err=>{
-      defEl.innerHTML = `<span class="loading">释义获取失败（${escapeHtml(err.message)}），请点击下方链接查看。</span>`;
+      defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span>
+        <div class="src">可点下方链接手动查看</div>`;
     });
 }
+
 function hidePopup(){ $('#popup').classList.add('hidden'); }
 
-/* ================= 生词本 ================= */
+/* ================= 生词本操作 ================= */
 function addToVocab(tokIdx){
   const tok=state.allTokens[tokIdx]; if(!tok)return;
   const v=getVocab();
@@ -436,7 +520,7 @@ function openModal(html){ $('#modalBox').innerHTML=html; $('#modal').classList.r
 function closeModal(){ $('#modal').classList.add('hidden'); $('#modalBox').innerHTML=''; }
 $('#modal').addEventListener('click',e=>{ if(e.target.id==='modal') closeModal(); });
 
-/* ================= 载入文本（粘贴 + 网址） ================= */
+/* ================= 载入文本 ================= */
 const SAMPLE = `吾輩は猫である。名前はまだ無い。
 どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。
 吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。`;
@@ -514,7 +598,7 @@ async function loadFromUrl(url){
   }
 }
 
-/* ================= Readability 与正文抽取 ================= */
+/* ================= Readability ================= */
 function loadReadability(){
   if(window.Readability) return Promise.resolve();
   return new Promise((resolve,reject)=>{
