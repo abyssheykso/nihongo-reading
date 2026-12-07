@@ -556,7 +556,7 @@ body.vertical #readerContent .tok { padding: 0 1px; }
     <button id="btnSettings">⚙ 设置</button>
     <button id="btnVocab">📚 生词本<span id="vocabCount">0</span></button>
     <div class="spacer"></div>
-    <div id="status">加载分词器...</div>
+    <div id="status"></div>
   </header>
 
   <main id="readerWrap">
@@ -564,7 +564,7 @@ body.vertical #readerContent .tok { padding: 0 1px; }
       <div class="empty-hint">
         <h2>📖 日语阅读器</h2>
         <p>点击「载入文本」粘贴日语文章，或直接载入示例。</p>
-        <p style="font-size:13px">点击词语可查看读音、词性、词典形，并加入生词本。</p>
+        <p style="font-size:13px">首次载入时会下载分词词典（约几 MB），请稍候。</p>
         <button id="btnSampleEmpty" class="primary">载入示例</button>
       </div>
     </article>
@@ -582,7 +582,8 @@ body.vertical #readerContent .tok { padding: 0 1px; }
 <!-- Toast -->
 <div id="toast" class="toast hidden"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/build/kuromoji.min.js"></script>
+<!-- ======== 关键改动 1：用 @patdx/kuromoji 替换原版 ======== -->
+<script src="https://cdn.jsdelivr.net/npm/@patdx/kuromoji@1.0.4/build/kuromoji.js"></script>
 <script>
 'use strict';
 
@@ -672,6 +673,7 @@ function updateVocabCount() {
    ========================================================= */
 const state = {
   tokenizer: null,
+  tokenizerPromise: null,      // 懒加载用
   allTokens: [],
   sentences: [],
   speaking: false,
@@ -698,23 +700,50 @@ if (typeof speechSynthesis !== 'undefined') {
 }
 
 /* =========================================================
-   分词器初始化
+   分词器初始化（懒加载 + 自定义 loader）
    ========================================================= */
-function initTokenizer() {
-  return new Promise((resolve, reject) => {
-    if (!window.kuromoji) return reject(new Error('kuromoji 未加载'));
-    const statusEl = $('#status');
-    if (statusEl) statusEl.textContent = '加载分词器...';
-    kuromoji.builder({
-      dicPath: 'https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/dict/'
-    }).build((err, tk) => {
-      if (err) return reject(err);
-      state.tokenizer = tk;
-      if (statusEl) statusEl.textContent = '分词器就绪';
-      setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2000);
-      resolve(tk);
-    });
+const DICT_BASE = 'https://cdn.jsdelivr.net/npm/@aiktb/kuromoji@1.0.2/dict/';
+
+async function getTokenizer() {
+  if (state.tokenizer) return state.tokenizer;
+  if (state.tokenizerPromise) return state.tokenizerPromise;
+
+  const statusEl = $('#status');
+  if (statusEl) statusEl.textContent = '首次加载分词器（约几 MB）...';
+
+  state.tokenizerPromise = (async () => {
+    if (!window.kuromoji || !window.kuromoji.TokenizerBuilder) {
+      throw new Error('@patdx/kuromoji 未加载，请检查 CDN 是否可达');
+    }
+
+    // 关键：自定义 loader，去掉 .gz 后缀，从 @aiktb 加载未压缩词典
+    const myLoader = {
+      async loadArrayBuffer(url) {
+        const uncompressed = url.replace('.gz', '');
+        const fullUrl = DICT_BASE + uncompressed;
+        const res = await fetch(fullUrl);
+        if (!res.ok) {
+          throw new Error(`词典加载失败: ${res.status} ${fullUrl}`);
+        }
+        return await res.arrayBuffer();
+      }
+    };
+
+    const builder = new window.kuromoji.TokenizerBuilder({ loader: myLoader });
+    const tokenizer = await builder.build();
+    state.tokenizer = tokenizer;
+    if (statusEl) statusEl.textContent = '分词器就绪';
+    setTimeout(() => {
+      if (statusEl && statusEl.textContent === '分词器就绪') statusEl.textContent = '';
+    }, 2000);
+    return tokenizer;
+  })().catch(err => {
+    state.tokenizerPromise = null;
+    if (statusEl) statusEl.textContent = '分词器加载失败';
+    throw err;
   });
+
+  return state.tokenizerPromise;
 }
 
 /* =========================================================
@@ -777,13 +806,17 @@ function extractTextFromDoc(doc) {
 }
 
 /* =========================================================
-   渲染文章（分词 + 包裹）
+   渲染文章（分词 + 包裹）—— 改为异步，先确保分词器就绪
    ========================================================= */
-function renderArticle(text) {
-  if (!state.tokenizer) {
-    toast('分词器还在加载，请稍候再试');
+async function renderArticle(text) {
+  let tokenizer;
+  try {
+    tokenizer = await getTokenizer();
+  } catch (e) {
+    toast('分词器加载失败：' + e.message, 5000);
     return;
   }
+
   const container = $('#readerContent');
   container.innerHTML = '';
   state.allTokens = [];
@@ -804,7 +837,7 @@ function renderArticle(text) {
   paragraphs.forEach((para, pi) => {
     let tokens;
     try {
-      tokens = state.tokenizer.tokenize(para);
+      tokens = tokenizer.tokenize(para);
     } catch (e) {
       console.warn('分词失败，按字处理', e);
       tokens = Array.from(para).map(ch => ({
@@ -884,7 +917,6 @@ function renderArticle(text) {
     container.innerHTML = '<div class="empty-hint">没有可显示的文本</div>';
   }
 
-  // 滚动回顶部
   $('#readerWrap').scrollTo?.({ top: 0, left: 0, behavior: 'auto' });
 }
 
@@ -1083,7 +1115,6 @@ async function runAI(tokIdx, btn) {
   const popup = $('#popup');
   const box = popup.querySelector('.popup-ai');
 
-  // 缓存命中
   const vocab = getVocab();
   const cached = vocab.find(v =>
     v.basic === tok.basic && v.reading === tok.reading && v.explanation
@@ -1153,7 +1184,6 @@ async function runAI(tokIdx, btn) {
 
     box.innerHTML = renderMarkdown(content);
 
-    // 缓存到生词本（若存在）
     const v = getVocab();
     const item = v.find(x => x.basic === tok.basic && x.reading === tok.reading);
     if (item) {
@@ -1285,7 +1315,6 @@ function openLoadModal() {
     </div>
   `);
 
-  // 绑定
   $$('#modalBox .tab').forEach(tab => {
     tab.onclick = () => {
       $$('#modalBox .tab').forEach(t => t.classList.toggle('active', t === tab));
@@ -1317,7 +1346,6 @@ function openLoadModal() {
 }
 
 async function loadFromRaw(raw) {
-  // 判断是否为 HTML
   const isHtml = /<html[\s>]|<body[\s>]|<div[\s>]|<p[\s>]/i.test(raw);
   if (isHtml) {
     try { await loadReadability(); } catch { /* 降级 */ }
@@ -1451,7 +1479,6 @@ function openSettingsModal() {
 
   $('#modalBox [data-close]').onclick = closeModal;
 
-  // 实时预览
   $('#setFontSize').oninput = e => {
     $('#valFontSize').textContent = e.target.value + 'px';
     settings.fontSize = Number(e.target.value);
@@ -1467,7 +1494,6 @@ function openSettingsModal() {
     applySettings();
   };
 
-  // 分段选择
   function bindSeg(sel, current, onChange) {
     $$(sel + ' button').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.v === current);
@@ -1612,7 +1638,6 @@ function bindGlobalEvents() {
     emptyBtn.onclick = () => renderArticle(SAMPLE_TEXT);
   }
 
-  // 阅读区点击
   $('#readerContent').addEventListener('click', e => {
     const tokEl = e.target.closest('.tok');
     if (!tokEl) return;
@@ -1621,7 +1646,6 @@ function bindGlobalEvents() {
     showPopup(idx, e.clientX, e.clientY);
   });
 
-  // 点击小窗外关闭
   document.addEventListener('mousedown', e => {
     const popup = $('#popup');
     if (popup.classList.contains('hidden')) return;
@@ -1630,14 +1654,12 @@ function bindGlobalEvents() {
     hidePopup();
   });
 
-  // 窗口变化时重定位小窗
   window.addEventListener('resize', () => {
     if (!$('#popup').classList.contains('hidden')) {
       positionPopup(state.lastClick.x, state.lastClick.y);
     }
   });
 
-  // 快捷键：空格播放/暂停
   document.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (e.code === 'Space' && !$('#modal').classList.contains('hidden') === false) {
@@ -1651,22 +1673,11 @@ function bindGlobalEvents() {
 /* =========================================================
    启动
    ========================================================= */
-(async function boot() {
+(function boot() {
   applySettings();
   updateVocabCount();
   bindGlobalEvents();
-
-  try {
-    await initTokenizer();
-  } catch (e) {
-    console.error('分词器加载失败', e);
-    const statusEl = $('#status');
-    if (statusEl) statusEl.textContent = '分词器加载失败';
-    toast('分词器加载失败，请检查网络后刷新页面', 4000);
-  }
-
-  // 预加载 Readability（失败不影响）
-  loadReadability().catch(() => {});
+  // 不再在启动时初始化分词器，改为第一次载入文本时懒加载
 })();
 </script>
 </body>
