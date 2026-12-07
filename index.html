@@ -582,8 +582,8 @@ body.vertical #readerContent .tok { padding: 0 1px; }
 <!-- Toast -->
 <div id="toast" class="toast hidden"></div>
 
-<!-- ======== 关键改动 1：用 @patdx/kuromoji 替换原版 ======== -->
-<script src="https://cdn.jsdelivr.net/npm/@aiktb/kuromoji@1.0.2/src/kuromoji.min.js"></script>
+<!-- ======== 原版 UMD 构建，会暴露全局 window.kuromoji ======== -->
+<script src="https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/build/kuromoji.js"></script>
 <script>
 'use strict';
 
@@ -673,7 +673,7 @@ function updateVocabCount() {
    ========================================================= */
 const state = {
   tokenizer: null,
-  tokenizerPromise: null,      // 懒加载用
+  tokenizerPromise: null,
   allTokens: [],
   sentences: [],
   speaking: false,
@@ -701,43 +701,64 @@ if (typeof speechSynthesis !== 'undefined') {
 
 /* =========================================================
    分词器初始化（懒加载 + 自定义 loader）
+   ---------------------------------------------------------
+   原版 kuromoji@0.1.2 的 loader 接口是 callback 风格：
+       loadArrayBuffer(url, callback(err, arrayBuffer))
+   而 build 也是 callback 风格：
+       builder.build(function (err, tokenizer) { ... })
+   所以这里用 callback 包装成 Promise 给外部用。
    ========================================================= */
 const DICT_BASE = 'https://cdn.jsdelivr.net/npm/@aiktb/kuromoji@1.0.2/dict/';
 
-async function getTokenizer() {
-  if (state.tokenizer) return state.tokenizer;
+function getTokenizer() {
+  if (state.tokenizer) return Promise.resolve(state.tokenizer);
   if (state.tokenizerPromise) return state.tokenizerPromise;
 
   const statusEl = $('#status');
   if (statusEl) statusEl.textContent = '首次加载分词器（约几 MB）...';
 
-  state.tokenizerPromise = (async () => {
+  state.tokenizerPromise = new Promise((resolve, reject) => {
     if (!window.kuromoji || !window.kuromoji.TokenizerBuilder) {
-      throw new Error('@patdx/kuromoji 未加载，请检查 CDN 是否可达');
+      reject(new Error('kuromoji 未加载，请检查 CDN 是否可达'));
+      return;
     }
 
-    // 关键：自定义 loader，去掉 .gz 后缀，从 @aiktb 加载未压缩词典
     const myLoader = {
-      async loadArrayBuffer(url) {
-        const uncompressed = url.replace('.gz', '');
+      loadArrayBuffer(url, callback) {
+        // url 可能是 "node_modules/kuromoji/dict/base.dat.gz" 这种形式，
+        // 我们只取文件名，去掉 .gz 后缀，从 @aiktb 加载未压缩词典
+        const filename = String(url || '').split('/').pop() || 'base.dat';
+        const uncompressed = filename.replace(/\.gz$/, '');
         const fullUrl = DICT_BASE + uncompressed;
-        const res = await fetch(fullUrl);
-        if (!res.ok) {
-          throw new Error(`词典加载失败: ${res.status} ${fullUrl}`);
-        }
-        return await res.arrayBuffer();
+
+        fetch(fullUrl)
+          .then(res => {
+            if (!res.ok) throw new Error(`词典加载失败: ${res.status} ${fullUrl}`);
+            return res.arrayBuffer();
+          })
+          .then(buf => callback(null, buf))
+          .catch(err => callback(err));
       }
     };
 
-    const builder = new window.kuromoji.TokenizerBuilder({ loader: myLoader });
-    const tokenizer = await builder.build();
-    state.tokenizer = tokenizer;
-    if (statusEl) statusEl.textContent = '分词器就绪';
-    setTimeout(() => {
-      if (statusEl && statusEl.textContent === '分词器就绪') statusEl.textContent = '';
-    }, 2000);
-    return tokenizer;
-  })().catch(err => {
+    let builder;
+    try {
+      builder = new window.kuromoji.TokenizerBuilder({ loader: myLoader });
+    } catch (e) {
+      reject(e);
+      return;
+    }
+
+    builder.build((err, tokenizer) => {
+      if (err) { reject(err); return; }
+      state.tokenizer = tokenizer;
+      if (statusEl) statusEl.textContent = '分词器就绪';
+      setTimeout(() => {
+        if (statusEl && statusEl.textContent === '分词器就绪') statusEl.textContent = '';
+      }, 2000);
+      resolve(tokenizer);
+    });
+  }).catch(err => {
     state.tokenizerPromise = null;
     if (statusEl) statusEl.textContent = '分词器加载失败';
     throw err;
@@ -806,7 +827,7 @@ function extractTextFromDoc(doc) {
 }
 
 /* =========================================================
-   渲染文章（分词 + 包裹）—— 改为异步，先确保分词器就绪
+   渲染文章
    ========================================================= */
 async function renderArticle(text) {
   let tokenizer;
@@ -832,7 +853,6 @@ async function renderArticle(text) {
     return;
   }
 
-  // 1) 全部分词
   const flat = [];
   paragraphs.forEach((para, pi) => {
     let tokens;
@@ -848,7 +868,6 @@ async function renderArticle(text) {
     tokens.forEach(t => flat.push({ t, paraIdx: pi }));
   });
 
-  // 2) 切句
   let cur = null;
   flat.forEach((item, i) => {
     if (!cur) {
@@ -862,7 +881,6 @@ async function renderArticle(text) {
     if (/[。．！？!?]$/.test(item.t.surface_form)) cur = null;
   });
 
-  // 3) 渲染
   let curPara = -1;
   let pEl = null;
 
@@ -1677,7 +1695,6 @@ function bindGlobalEvents() {
   applySettings();
   updateVocabCount();
   bindGlobalEvents();
-  // 不再在启动时初始化分词器，改为第一次载入文本时懒加载
 })();
 </script>
 </body>
