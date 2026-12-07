@@ -300,107 +300,96 @@ function speakWord(text){
   speechSynthesis.speak(u);
 }
 
-/* ================= 多源释义查询 ================= */
+/* ================= 多源释义查询 + Google 翻译（代理） ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
-/** 1) 中文 Wiktionary —— 官方 REST API，支持 CORS，免费免密钥 */
-async function fetchWiktionaryCN(word){
-  const url = `https://zh.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`;
+/** 1) 日文 Wiktionary */
+async function fetchWiktionaryJA(word){
+  const url = `https://ja.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`;
   const res = await fetch(url);
-  if(!res.ok) throw new Error('Wiktionary HTTP '+res.status);
+  if(!res.ok) throw new Error('Wiktionary JA HTTP '+res.status);
   const data = await res.json();
-  // 结构：{ langCode: [ { partOfSpeech, definitions:[{definition: html}] } ] }
-  const order = ['zh', 'ja', ...Object.keys(data||{})];
-  const seen = new Set();
+  const groups = data.ja || [];
   const parts = [];
-  for(const lang of order){
-    if(seen.has(lang)) continue;
-    seen.add(lang);
-    const groups = data[lang];
-    if(!Array.isArray(groups)) continue;
-    for(const g of groups){
-      const defs = (g.definitions||[])
-        .map(d => stripHtml(d.definition || ''))
-        .filter(Boolean);
-      if(defs.length){
-        const pos = g.partOfSpeech ? `【${g.partOfSpeech}】` : '';
-        parts.push(pos + defs.slice(0,2).join('；'));
-        if(parts.length >= 2) break;
-      }
+  for(const g of groups){
+    const defs = (g.definitions||[]).map(d => stripHtml(d.definition||'')).filter(Boolean);
+    if(defs.length){
+      const pos = g.partOfSpeech ? `【${g.partOfSpeech}】` : '';
+      parts.push(pos + defs.slice(0,2).join('；'));
+      if(parts.length>=2) break;
     }
-    if(parts.length >= 2) break;
   }
-  if(!parts.length) throw new Error('Wiktionary 无中文释义');
+  if(!parts.length) throw new Error('Wiktionary JA 无释义');
   return parts.join(' ');
 }
 
-/** 2) 有道日中接口 —— 非官方网页接口，中文释义覆盖好 */
-async function fetchYoudaoJP(word){
-  const url = `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(word)}&dicts=lang_ja`;
-  const res = await fetch(url);
-  if(!res.ok) throw new Error('有道 HTTP '+res.status);
-  const data = await res.json();
-  const out = [];
-  // 先按已知路径尝试
-  const wordArr = data?.lang_ja?.simple?.word || data?.simple?.word || [];
-  for(const w of wordArr){
-    for(const tr of (w.trs || [])){
-      for(const t of (tr.tr || [])){
-        const arr = t?.l?.i;
-        if(Array.isArray(arr)) for(const s of arr) if(typeof s==='string' && s.trim()) out.push(s.trim());
-      }
-    }
-  }
-  // 兜底：递归查找形如 l.i 的字符串数组
-  if(!out.length){
-    (function walk(node){
-      if(!node || typeof node!=='object') return;
-      for(const k in node){
-        const v = node[k];
-        if(k==='l' && v && Array.isArray(v.i)){
-          for(const s of v.i) if(typeof s==='string' && s.trim()) out.push(s.trim());
-        } else {
-          walk(v);
-        }
-      }
-    })(data);
-  }
-  const uniq = [...new Set(out)];
-  if(!uniq.length) throw new Error('有道无结果');
-  return uniq.slice(0,4).join('；');
+/** 2) Jisho（经代理） */
+async function fetchJishoEN(word){
+  const target = `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(word)}`;
+  const proxyUrl = PROXY + encodeURIComponent(target);
+  const res = await fetch(proxyUrl);
+  if(!res.ok) throw new Error('Jisho 代理 HTTP '+res.status);
+  const wrapper = await res.json();
+  const data = JSON.parse(wrapper.contents || '{}');
+  const entry = data?.data?.[0];
+  if(!entry) throw new Error('Jisho 无此词条');
+  const senses = entry.senses?.[0]?.english_definitions || [];
+  if(!senses.length) throw new Error('Jisho 释义为空');
+  const pos = entry.senses?.[0]?.parts_of_speech?.join('/') || '';
+  return (pos ? `[${pos}] ` : '') + senses.slice(0,3).join('；');
 }
 
-/** 3) Weblio 日中 —— 通过代理抓取页面，作为兜底 */
+/** 3) Weblio 日中（经代理，优化解析） */
 async function fetchWeblioDefinition(word){
   const target = `https://cjjc.weblio.jp/content/${encodeURIComponent(word)}`;
   const proxyUrl = PROXY + encodeURIComponent(target);
   const res = await fetch(proxyUrl);
-  if(!res.ok) throw new Error('代理请求失败 '+res.status);
-  const data = await res.json();
-  const html = data.contents || '';
-  if(!html) throw new Error('未获取到页面内容');
+  if(!res.ok) throw new Error('Weblio 代理 HTTP '+res.status);
+  const wrapper = await res.json();
+  const html = wrapper.contents || '';
+  if(!html) throw new Error('Weblio 页面为空');
   const doc = new DOMParser().parseFromString(html, 'text/html');
-  const selectors = ['.content-explanation.jc','.content-explanation','.midashigo','.NetDicBody','.main_body'];
+  const selectors = ['.content-explanation.jc','.content-explanation','.NetDicBody','.midashigo','div[class*="explanation"]','div[class*="definition"]'];
   for(const sel of selectors){
-    const el = doc.querySelector(sel);
-    if(el && el.textContent.trim().length > 10){
-      return el.textContent.trim().replace(/\s+/g,' ').slice(0,500);
+    const els = doc.querySelectorAll(sel);
+    for(const el of els){
+      let text = el.textContent.trim().replace(/\s+/g,' ');
+      if(text.length<5 || /^[0-9\s\W]+$/.test(text)) continue;
+      if(/ログイン|無料辞書|ヘルプ|サイトマップ/.test(text)) continue;
+      return text.slice(0,500);
     }
   }
-  const ps = Array.from(doc.querySelectorAll('p, div'))
-    .map(p=>p.textContent.trim())
-    .filter(t=>t.length>15 && /[\u4e00-\u9fff\u3040-\u30ff]/.test(t));
-  const fallback = ps[0]?.slice(0,500) || '';
-  if(!fallback) throw new Error('Weblio 未提取到释义');
-  return fallback;
+  throw new Error('Weblio 未提取到释义');
 }
 
-/** 级联查询：Wiktionary → 有道 → Weblio */
+/** 4) Google 翻译（经代理，非官方免费端点，无需 Key） */
+async function fetchGoogleTranslate(word){
+  const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=${encodeURIComponent(word)}`;
+  const proxyUrl = PROXY + encodeURIComponent(target);
+  const res = await fetch(proxyUrl);
+  if(!res.ok) throw new Error('Google 翻译代理 HTTP '+res.status);
+  const wrapper = await res.json();
+  let raw = wrapper.contents || '';
+  // allorigins 可能返回 JSON 字符串或纯文本，统一解析
+  let translated = '';
+  try{
+    const arr = JSON.parse(raw);
+    translated = (arr[0]||[]).map(seg=>seg[0]||'').join('');
+  }catch{
+    translated = raw;
+  }
+  translated = String(translated).trim();
+  if(!translated || translated===word) throw new Error('Google 翻译无结果');
+  return translated;
+}
+
+/** 级联：日文 Wiktionary → Jisho → Weblio 日中 → Google 翻译 */
 async function fetchDefinition(word){
   const sources = [
-    ['中文 Wiktionary', fetchWiktionaryCN],
-    ['有道日中',       fetchYoudaoJP],
-    ['Weblio 日中',    fetchWeblioDefinition]
+    ['日文 Wiktionary', fetchWiktionaryJA],
+    ['Jisho (英)',       fetchJishoEN],
+    ['Weblio 日中',     fetchWeblioDefinition],
+    ['Google 翻译',      fetchGoogleTranslate]
   ];
   const errors = [];
   for(const [name, fn] of sources){
@@ -441,7 +430,7 @@ function showPopup(tokIdx,x,y){
       ${posStr?`<span class="tag">${escapeHtml(posStr)}</span>`:''}
       ${isConj?`<span class="tag">词典形：${escapeHtml(tok.basic)}</span>`:''}
     </div>
-    <div class="popup-def" id="popupDef"><span class="loading">正在查询中文释义…</span></div>
+    <div class="popup-def" id="popupDef"><span class="loading">正在查询释义…</span></div>
     <div class="popup-actions">
       <button data-act="speak">🔊 发音</button>
       <button data-act="add">⭐ 加入生词本</button>
@@ -451,6 +440,8 @@ function showPopup(tokIdx,x,y){
       <a href="https://www.weblio.jp/content/${encodeURIComponent(query)}" target="_blank" rel="noopener">Weblio 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(query)}" target="_blank" rel="noopener">コトバンク</a>
       <a href="https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(query)}" target="_blank" rel="noopener">OJAD</a>
+      <a href="https://translate.google.com/?sl=ja&tl=zh-CN&text=${encodeURIComponent(query)}&op=translate" target="_blank" rel="noopener">Google 翻译</a>
+      <a href="https://www.bing.com/translator?from=ja&to=zh-Hans&text=${encodeURIComponent(query)}" target="_blank" rel="noopener">Bing 翻译</a>
     </div>
   `;
 
@@ -461,12 +452,11 @@ function showPopup(tokIdx,x,y){
   popup.classList.remove('hidden');
   positionPopup(x,y);
 
-  // 异步多源查词
   const defEl = popup.querySelector('#popupDef');
   const myIdx = tokIdx;
   fetchDefinition(query)
     .then(r=>{
-      if(state.allTokens[myIdx]?.surface !== tok.surface) return; // 已切换到别的词，丢弃
+      if(state.allTokens[myIdx]?.surface !== tok.surface) return;
       defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`;
     })
     .catch(err=>{
