@@ -40,6 +40,21 @@ textarea { resize:vertical; width:100%; }
 #status { font-size:12px; color:var(--fg-dim); white-space:nowrap; max-width:340px; overflow:hidden; text-overflow:ellipsis; }
 #vocabCount { display:inline-block; min-width:18px; padding:0 5px; margin-left:4px; font-size:12px; border-radius:9px; background:var(--accent); color:var(--accent-fg); text-align:center; }
 
+/* 词典状态横幅 */
+#dictBanner {
+  flex:0 0 auto;
+  background:#fff3cd; border-bottom:1px solid #ffe08a; color:#664d03;
+  padding:10px 16px; font-size:13px; line-height:1.6;
+  display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap;
+}
+#dictBanner.error { background:#fdecea; border-bottom-color:#f5c2c7; color:#842029; }
+#dictBanner.success { background:#d1e7dd; border-bottom-color:#a3cfbb; color:#0f5132; }
+#dictBanner .banner-msg { flex:1; min-width:200px; }
+#dictBanner .banner-msg a { color:inherit; text-decoration:underline; }
+#dictBanner .banner-btns { display:flex; gap:6px; flex-shrink:0; }
+#dictBanner .banner-btns button { font-size:12px; padding:4px 10px; }
+#dictBanner pre { margin:6px 0 0; white-space:pre-wrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.6; }
+
 #readerWrap { flex:1 1 auto; overflow-y:auto; overflow-x:hidden; padding:28px 24px 120px; }
 #readerContent { max-width:760px; margin:0 auto; font-size:var(--font-size); line-height:var(--line-height); font-family:var(--font-family); word-break:normal; overflow-wrap:anywhere; }
 #readerContent p { margin:0 0 1.2em; text-indent:0; }
@@ -138,6 +153,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
     <div id="status"></div>
   </header>
 
+  <div id="dictBanner" class="hidden"></div>
+
   <main id="readerWrap">
     <article id="readerContent">
       <div class="empty-hint">
@@ -190,13 +207,9 @@ function saveVocab(v){ localStorage.setItem(VOCAB_KEY, JSON.stringify(v)); updat
 function updateVocabCount(){ const el=$('#vocabCount'); if(el) el.textContent=getVocab().length; }
 
 /* ================= 状态 ================= */
-const state = { tokenizer:null, tokenizerPromise:null, db:null, zhGloss:null, dictReady:false, dictPromise:null, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0} };
+const state = { tokenizer:null, tokenizerPromise:null, db:null, zhGloss:null, dictReady:false, dictPromise:null, dictFailed:false, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0}, diagAbort:null };
 
 /* ================= 语音 ================= */
-function getJaVoices(){
-  if(typeof speechSynthesis==='undefined') return [];
-  return speechSynthesis.getVoices().filter(v=>/^ja/i.test(v.lang));
-}
 function pickVoice(){
   if(typeof speechSynthesis==='undefined') return;
   const all = speechSynthesis.getVoices();
@@ -204,11 +217,45 @@ function pickVoice(){
     const found = all.find(v=>v.voiceURI===settings.voiceURI);
     if(found){ state.voice = found; return; }
   }
-  state.voice = getJaVoices()[0] || null;
+  state.voice = all.find(v=>/^ja/i.test(v.lang)) || null;
 }
 if(typeof speechSynthesis!=='undefined'){
   speechSynthesis.addEventListener?.('voiceschanged', ()=>{ pickVoice(); });
   pickVoice();
+}
+
+/* ================= 词典状态横幅 ================= */
+function hideDictBanner(){
+  const el = $('#dictBanner');
+  el.classList.add('hidden');
+  el.innerHTML = '';
+  el.className = '';
+}
+
+function showDictBanner(type, msgHtml){
+  const el = $('#dictBanner');
+  el.className = type || '';
+  el.classList.remove('hidden');
+  const dictUrl = new URL('./dict/jmdict.sqlite', location.href).href;
+  const gzUrl = new URL('./dict/gloss_zh.jsonl.gz', location.href).href;
+  el.innerHTML = `
+    <div class="banner-msg">
+      ${msgHtml}
+      <div style="margin-top:6px;font-size:12px;opacity:.85">
+        快速验证：
+        <a href="${dictUrl}" target="_blank" rel="noopener">打开 jmdict.sqlite</a> ·
+        <a href="${gzUrl}" target="_blank" rel="noopener">打开 gloss_zh.jsonl.gz</a>
+      </div>
+    </div>
+    <div class="banner-btns">
+      <button id="btnDictRetry">重试</button>
+      <button id="btnDictDiag">诊断</button>
+      <button id="btnDictClose">✕</button>
+    </div>
+  `;
+  $('#btnDictRetry').onclick = ()=>{ hideDictBanner(); retryDict(); };
+  $('#btnDictDiag').onclick = runDiagnose;
+  $('#btnDictClose').onclick = hideDictBanner;
 }
 
 /* ================= 分词器 ================= */
@@ -237,17 +284,25 @@ async function getTokenizer(){
   return state.tokenizerPromise;
 }
 
-/* ================= 带进度的下载 ================= */
-async function fetchWithProgress(url, onProgress){
-  const res = await fetch(url);
-  if(!res.ok) throw new Error('HTTP '+res.status+' — 请确认 '+url+' 可访问');
+/* ================= 带进度的下载（带首字节超时） ================= */
+async function fetchWithProgress(url, onProgress, firstByteTimeoutMs=25000){
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), firstByteTimeoutMs);
+  let res;
+  try{
+    res = await fetch(url, { signal: controller.signal });
+  }finally{
+    clearTimeout(timer);
+  }
+  if(!res.ok) throw new Error(`HTTP ${res.status}（${url}）`);
+
   const ct = res.headers.get('content-type') || '';
   const total = Number(res.headers.get('content-length') || 0);
 
   if(!res.body || !total){
     const buf = new Uint8Array(await res.arrayBuffer());
     onProgress?.(buf.byteLength, buf.byteLength);
-    return { bytes: buf, contentType: ct };
+    return { bytes: buf, contentType: ct, contentLength: total };
   }
 
   const reader = res.body.getReader();
@@ -263,10 +318,9 @@ async function fetchWithProgress(url, onProgress){
   const out = new Uint8Array(received);
   let off = 0;
   for(const c of chunks){ out.set(c, off); off += c.byteLength; }
-  return { bytes: out, contentType: ct };
+  return { bytes: out, contentType: ct, contentLength: total };
 }
 
-/** 检查 SQLite 文件头 "SQLite format 3\0" */
 function isSqlite(bytes){
   if(!bytes || bytes.byteLength < 16) return false;
   const magic = [0x53,0x51,0x4c,0x69,0x74,0x65,0x20,0x66,0x6f,0x72,0x6d,0x61,0x74,0x20,0x33,0x00];
@@ -274,7 +328,7 @@ function isSqlite(bytes){
   return true;
 }
 
-/* ================= IndexedDB（带超时，失败不阻塞） ================= */
+/* ================= IndexedDB ================= */
 function openIDB(){
   return new Promise((resolve,reject)=>{
     const req = indexedDB.open('jp_reader_dict', 1);
@@ -283,7 +337,7 @@ function openIDB(){
     req.onerror = () => reject(req.error);
   });
 }
-async function idbGet(key, timeoutMs=8000){
+async function idbGet(key, timeoutMs=10000){
   try{
     const db = await openIDB();
     return await new Promise((resolve)=>{
@@ -312,6 +366,21 @@ async function idbPut(key, val, timeoutMs=60000){
     });
   }catch{ return false; }
 }
+async function idbDelete(key, timeoutMs=10000){
+  try{
+    const db = await openIDB();
+    return await new Promise((resolve)=>{
+      const t = setTimeout(()=>resolve(false), timeoutMs);
+      try{
+        const tx = db.transaction('kv','readwrite');
+        tx.objectStore('kv').delete(key);
+        tx.oncomplete = ()=>{ clearTimeout(t); resolve(true); };
+        tx.onerror = ()=>{ clearTimeout(t); resolve(false); };
+        tx.onabort = ()=>{ clearTimeout(t); resolve(false); };
+      }catch{ clearTimeout(t); resolve(false); }
+    });
+  }catch{ return false; }
+}
 
 /* ================= 离线词典初始化 ================= */
 const ZH_WORD_FIELD   = 'word_form';
@@ -326,39 +395,43 @@ async function initOfflineDict(){
     setStatus('初始化 sql.js…');
     const SQL = await initSqlJs();
 
-    // ---------- 1) 数据库字节 ----------
+    // 1) 数据库字节
     setStatus('读取词典缓存…');
     let dbBytes = await idbGet('jmdict_db');
     let fromCache = !!dbBytes;
 
     if(dbBytes && !isSqlite(dbBytes instanceof Uint8Array ? dbBytes : new Uint8Array(dbBytes))){
-      console.warn('[离线词典] 缓存无效，丢弃并重新下载');
+      console.warn('[离线词典] 缓存无效，丢弃');
+      await idbDelete('jmdict_db');
       dbBytes = null; fromCache = false;
     }
 
     if(!dbBytes){
       setStatus('下载 jmdict.sqlite…');
-      let lastUpdate = 0;
-      const { bytes, contentType } = await fetchWithProgress('./dict/jmdict.sqlite', (recv, total)=>{
-        const now = Date.now();
-        if(now - lastUpdate > 200){
-          lastUpdate = now;
-          const pct = total ? Math.floor(recv/total*100) : 0;
-          setStatus(`下载词典 ${pct}% (${fmtMB(recv)}/${fmtMB(total)})`);
+      let last = 0;
+      const { bytes, contentType, contentLength } = await fetchWithProgress(
+        './dict/jmdict.sqlite',
+        (recv, total)=>{
+          const now = Date.now();
+          if(now - last > 200){
+            last = now;
+            const pct = total ? Math.floor(recv/total*100) : 0;
+            setStatus(`下载词典 ${pct}% (${fmtMB(recv)}/${fmtMB(total)})`);
+          }
         }
-      });
+      );
       if(!isSqlite(bytes)){
-        throw new Error(`下载到的不是 SQLite 文件（类型：${contentType||'未知'}，${fmtMB(bytes.byteLength)}）。请确认 GitHub 上 dict/jmdict.sqlite 能直接访问。`);
+        throw new Error(`下载到的不是 SQLite 文件（Content-Type: ${contentType||'无'}，大小: ${fmtMB(bytes.byteLength)}）。请在浏览器打开 dict/jmdict.sqlite 检查实际内容。`);
       }
       dbBytes = bytes;
-      setStatus('缓存词典到浏览器（首次较慢）…');
+      setStatus('缓存到浏览器（首次较慢）…');
       const ok = await idbPut('jmdict_db', dbBytes);
-      if(!ok) console.warn('[离线词典] IndexedDB 缓存失败，本次可用但下次需重新下载');
+      if(!ok) console.warn('[离线词典] IndexedDB 缓存失败（下次需要重新下载）');
     } else {
       console.log('[离线词典] 使用 IndexedDB 缓存');
     }
 
-    // ---------- 2) 打开数据库 ----------
+    // 2) 打开数据库
     setStatus('打开数据库…');
     try{
       state.db = new SQL.Database(dbBytes);
@@ -366,18 +439,20 @@ async function initOfflineDict(){
       throw new Error('打开 SQLite 失败：'+e.message);
     }
 
-    // 校验 entries 表
+    // 校验表结构
+    let entryCount = 0;
     try{
       const stmt = state.db.prepare('SELECT count(*) AS c FROM entries');
       stmt.step();
-      const c = stmt.getAsObject().c;
+      entryCount = stmt.getAsObject().c;
       stmt.free();
-      console.log('[离线词典] entries 行数：', c);
+      console.log('[离线词典] entries 行数：', entryCount);
     }catch(e){
-      throw new Error('SQLite 中没有 entries 表，可能不是 JMdictSQLite 构建：'+e.message);
+      throw new Error('SQLite 中没有 entries 表，可能不是 JMdictSQLite 构建（'+e.message+'）');
     }
+    if(!entryCount) throw new Error('SQLite entries 表为空，文件可能不完整');
 
-    // ---------- 3) 中文补充 ----------
+    // 3) 中文补充
     try{
       setStatus('加载中文补充…');
       const gzRes = await fetch('./dict/gloss_zh.jsonl.gz');
@@ -400,23 +475,117 @@ async function initOfflineDict(){
         }
         console.log('[离线词典] 中文补充词条数：', state.zhGloss.size);
       } else {
-        console.warn('[离线词典] gloss_zh.jsonl.gz 不可访问，跳过中文补充');
+        console.warn('[离线词典] gloss_zh.jsonl.gz 不可访问（'+gzRes.status+'），跳过中文补充');
       }
     }catch(e){ console.warn('中文补充加载失败', e); }
 
     state.dictReady = true;
+    state.dictFailed = false;
     setStatus('离线词典就绪' + (fromCache ? '（缓存）' : ''));
-    toast('离线词典已就绪', 1800);
+    hideDictBanner();
     setTimeout(()=>{ if($('#status')?.textContent?.startsWith('离线词典就绪')) setStatus(''); }, 2500);
   })().catch(err=>{
     state.dictPromise = null;
+    state.dictFailed = true;
     setStatus('离线词典加载失败');
     console.error('[离线词典]', err);
-    toast('离线词典加载失败：'+err.message, 6000);
+    showDictBanner('error',
+      `<b>离线词典加载失败：</b>${escapeHtml(err.message)}<br>
+       <span style="font-size:12px">查词将自动使用 Google 翻译兜底。点击「诊断」查看各步骤详情。</span>`);
     throw err;
   });
 
   return state.dictPromise;
+}
+
+async function retryDict(){
+  state.dictReady = false;
+  state.dictPromise = null;
+  state.dictFailed = false;
+  state.db = null;
+  state.zhGloss = null;
+  await idbDelete('jmdict_db');
+  hideDictBanner();
+  initOfflineDict().catch(()=>{});
+}
+
+/* ================= 诊断 ================= */
+async function runDiagnose(){
+  const el = $('#dictBanner');
+  const lines = [];
+  const push = s => { lines.push(s); };
+  const flush = ()=>{
+    el.className = 'error';
+    el.classList.remove('hidden');
+    el.innerHTML = `
+      <div class="banner-msg">
+        <b>词典诊断结果</b>
+        <pre>${escapeHtml(lines.join('\n'))}</pre>
+      </div>
+      <div class="banner-btns"><button id="btnDictClose">✕</button></div>
+    `;
+    $('#btnDictClose').onclick = hideDictBanner;
+  };
+
+  if(state.diagAbort){ try{ state.diagAbort.abort(); }catch{} }
+  state.diagAbort = new AbortController();
+
+  const dictUrl = new URL('./dict/jmdict.sqlite', location.href).href;
+  const gzUrl = new URL('./dict/gloss_zh.jsonl.gz', location.href).href;
+
+  push('页面地址: ' + location.href);
+  push('');
+  push('【1】HEAD dict/jmdict.sqlite');
+  try{
+    const res = await fetch(dictUrl, { method:'HEAD', signal: state.diagAbort.signal });
+    push('  状态: ' + res.status + ' ' + res.statusText);
+    push('  Content-Type: ' + (res.headers.get('content-type')||'无'));
+    push('  Content-Length: ' + (res.headers.get('content-length')||'无'));
+  }catch(e){ push('  失败: ' + e.message); }
+
+  push('');
+  push('【2】尝试读取前 1KB（Range 请求）');
+  try{
+    const res = await fetch(dictUrl, { headers: { Range:'bytes=0-1023' }, signal: state.diagAbort.signal });
+    push('  状态: ' + res.status);
+    if(res.status === 206){
+      const buf = new Uint8Array(await res.arrayBuffer());
+      const hex = [...buf.slice(0,16)].map(b=>b.toString(16).padStart(2,'0')).join(' ');
+      push('  前 16 字节: ' + hex);
+      push('  是否 SQLite: ' + (isSqlite(buf) ? '是 ✔' : '否 ✘（文件内容不是 SQLite 或路径指向了 404 页面）'));
+    } else {
+      push('  服务器不支持 Range，已取消下载');
+      try{ res.body?.cancel(); }catch{}
+    }
+  }catch(e){ push('  失败: ' + e.message); }
+
+  push('');
+  push('【3】HEAD dict/gloss_zh.jsonl.gz');
+  try{
+    const res = await fetch(gzUrl, { method:'HEAD', signal: state.diagAbort.signal });
+    push('  状态: ' + res.status);
+    push('  Content-Length: ' + (res.headers.get('content-length')||'无'));
+  }catch(e){ push('  失败: ' + e.message); }
+
+  push('');
+  push('【4】IndexedDB 缓存');
+  try{
+    const cached = await idbGet('jmdict_db');
+    if(cached){
+      const bytes = cached instanceof Uint8Array ? cached : new Uint8Array(cached);
+      push('  存在缓存，大小: ' + fmtMB(bytes.byteLength));
+      push('  是否 SQLite: ' + (isSqlite(bytes) ? '是 ✔' : '否 ✘（建议点击「重试」清空并重下）'));
+    } else {
+      push('  无缓存');
+    }
+  }catch(e){ push('  失败: ' + e.message); }
+
+  push('');
+  push('【5】sql.js 与 pako');
+  push('  sql.js 已加载: ' + (typeof initSqlJs === 'function' ? '是' : '否'));
+  push('  pako 已加载: ' + (typeof pako === 'object' ? '是' : '否'));
+
+  flush();
 }
 
 /* ================= 本地查词 ================= */
@@ -503,14 +672,40 @@ async function fetchGoogleTranslate(word){
 }
 
 async function fetchDefinition(word, surface){
+  // 词典就绪：优先本地
+  if(state.dictReady){
+    try{
+      const local = await fetchLocalDefinition(word, surface);
+      if(local && local.text) return local;
+    }catch(e){ /* 本地没命中，走在线 */ }
+  }
+
+  // 词典加载中：直接用在线兜底，避免每次查词都卡在等待
+  if(state.dictPromise && !state.dictReady){
+    try{
+      const text = await fetchGoogleTranslate(word);
+      if(text) return { text, source: 'Google 翻译（词典下载中）' };
+    }catch(e){ /* 在线也失败 */ }
+    // 在线失败则等本地（可能马上就好）
+    try{
+      const local = await fetchLocalDefinition(word, surface);
+      if(local && local.text) return local;
+    }catch(e){}
+    throw new Error('词典正在下载且在线翻译失败');
+  }
+
+  // 词典失败 / 未启动：先在线
+  try{
+    const text = await fetchGoogleTranslate(word);
+    if(text) return { text, source: 'Google 翻译（词典不可用）' };
+  }catch(e){}
+
+  // 最后尝试本地（可能被用户手动重试成功）
   try{
     const local = await fetchLocalDefinition(word, surface);
     if(local && local.text) return local;
-  }catch(e){ /* 本地没命中 */ }
-  try{
-    const text = await fetchGoogleTranslate(word);
-    if(text) return { text, source: 'Google 翻译（在线兜底）' };
   }catch(e){}
+
   throw new Error('本地词典和在线兜底均未找到释义');
 }
 
@@ -557,8 +752,10 @@ async function renderArticle(text){
   if(!state.allTokens.length) container.innerHTML='<div class="empty-hint">没有可显示的文本</div>';
   $('#readerWrap').scrollTo?.({top:0,left:0,behavior:'auto'});
 
-  // 后台初始化词典
-  initOfflineDict().catch(()=>{});
+  // 后台初始化词典（若已失败且用户未重试，不自动再试）
+  if(!state.dictFailed){
+    initOfflineDict().catch(()=>{});
+  }
 }
 
 /* ================= 朗读与高亮 ================= */
@@ -660,7 +857,6 @@ function showPopup(tokIdx,x,y){
     });
 }
 
-/** 划选查词 */
 function showPopupByText(rawText, x, y){
   const text = String(rawText||'').trim();
   if(!text) return;
@@ -779,6 +975,12 @@ function openSettingsModal(){
       <div class="setting-row"><label>语速</label><input type="range" id="setRate" min="0.5" max="2" step="0.05" value="${s.rate}"><span class="val" id="valRate">${s.rate}×</span></div>
       <div class="setting-row"><label>音调</label><input type="range" id="setPitch" min="0.5" max="2" step="0.05" value="${s.pitch}"><span class="val" id="valPitch">${s.pitch}</span></div>
 
+      <div class="section-title">离线词典</div>
+      <div class="setting-row" style="gap:8px">
+        <button id="btnDictStatus" style="flex:0 0 auto">显示词典状态</button>
+        <button id="btnDictReset" style="flex:0 0 auto">清空缓存并重新下载</button>
+      </div>
+
       <div class="row-btns" style="margin-top:18px">
         <button id="btnSaveSettings" class="primary">保存设置</button>
         <button id="btnResetSettings">恢复默认</button>
@@ -787,7 +989,6 @@ function openSettingsModal(){
   `);
   $('#modalBox [data-close]').onclick=closeModal;
 
-  // 填充语音下拉
   const voiceSel = $('#setVoice');
   function fillVoices(){
     const vs = (typeof speechSynthesis!=='undefined') ? speechSynthesis.getVoices().filter(v=>/^ja/i.test(v.lang)) : [];
@@ -798,7 +999,6 @@ function openSettingsModal(){
       voiceSel.appendChild(opt);
       return;
     }
-    // 默认项
     const def = document.createElement('option');
     def.value=''; def.textContent='自动（第一个日语语音）';
     voiceSel.appendChild(def);
@@ -832,6 +1032,19 @@ function openSettingsModal(){
   $('#setRate').oninput=e=>{ $('#valRate').textContent=e.target.value+'×'; };
   $('#setPitch').oninput=e=>{ $('#valPitch').textContent=e.target.value; };
 
+  $('#btnDictStatus').onclick=()=>{
+    if(state.dictReady){ showDictBanner('success', '<b>离线词典已就绪</b>，' + (state.zhGloss?.size ? `中文补充 ${state.zhGloss.size} 词条` : '未加载中文补充')); }
+    else if(state.dictFailed){ showDictBanner('error', '<b>离线词典加载失败</b>，点击「诊断」查看详情，或点击「重试」重新下载。'); }
+    else if(state.dictPromise){ showDictBanner('', '<b>离线词典正在加载中…</b>'); }
+    else { showDictBanner('', '<b>离线词典尚未启动</b>，载入文章后会自动初始化。'); }
+    closeModal();
+  };
+  $('#btnDictReset').onclick=async()=>{
+    if(!confirm('清空词典缓存并重新下载？'))return;
+    closeModal();
+    await retryDict();
+  };
+
   $('#btnSaveSettings').onclick=()=>{
     settings.rate=Number($('#setRate').value);
     settings.pitch=Number($('#setPitch').value);
@@ -856,19 +1069,16 @@ $('#btnSpeak').onclick=startSpeak;
 $('#btnStop').onclick=stopSpeak;
 $('#btnSampleEmpty').onclick=()=>renderArticle(SAMPLE);
 
-/* 单击 token：有选区时忽略，交给划选处理 */
 $('#readerContent').addEventListener('click',e=>{
   const selText = (window.getSelection()?.toString()||'').trim();
-  if(selText) return; // 正在划选，不触发 token 点击
+  if(selText) return;
   const tokEl=e.target.closest('.tok'); if(!tokEl)return;
   const idx=parseInt(tokEl.dataset.i,10); if(Number.isNaN(idx))return;
   showPopup(idx,e.clientX,e.clientY);
 });
 
-/* 划选文本查词 */
 $('#readerContent').addEventListener('mouseup', e=>{
   if(e.button !== 0) return;
-  // 延迟等选区稳定
   setTimeout(()=>{
     const sel = window.getSelection();
     if(!sel || sel.isCollapsed) return;
