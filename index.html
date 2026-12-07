@@ -40,7 +40,6 @@ textarea { resize:vertical; width:100%; }
 #status { font-size:12px; color:var(--fg-dim); white-space:nowrap; max-width:340px; overflow:hidden; text-overflow:ellipsis; }
 #vocabCount { display:inline-block; min-width:18px; padding:0 5px; margin-left:4px; font-size:12px; border-radius:9px; background:var(--accent); color:var(--accent-fg); text-align:center; }
 
-/* 词典状态横幅 */
 #dictBanner {
   flex:0 0 auto;
   background:#fff3cd; border-bottom:1px solid #ffe08a; color:#664d03;
@@ -171,7 +170,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
 <div id="toast" class="toast hidden"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm-inline.js"></script>
+<!-- ✅ 修改 1：sql-wasm-inline.js → sql-wasm.js -->
+<script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script type="module">
 import * as kuromoji from 'https://cdn.jsdelivr.net/npm/@patdx/kuromoji@1.0.4/+esm';
@@ -284,7 +284,7 @@ async function getTokenizer(){
   return state.tokenizerPromise;
 }
 
-/* ================= 带进度的下载（带首字节超时） ================= */
+/* ================= 带进度的下载 ================= */
 async function fetchWithProgress(url, onProgress, firstByteTimeoutMs=25000){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), firstByteTimeoutMs);
@@ -392,10 +392,15 @@ async function initOfflineDict(){
   if(state.dictPromise) return state.dictPromise;
 
   state.dictPromise = (async()=>{
+    if(typeof initSqlJs !== 'function'){
+      throw new Error('sql.js 未能加载（initSqlJs 未定义），请检查 CDN 是否可达');
+    }
     setStatus('初始化 sql.js…');
-    const SQL = await initSqlJs();
+    // ✅ 修改 2：传入 locateFile，指向 CDN 的 wasm
+    const SQL = await initSqlJs({
+      locateFile: f => `https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/${f}`
+    });
 
-    // 1) 数据库字节
     setStatus('读取词典缓存…');
     let dbBytes = await idbGet('jmdict_db');
     let fromCache = !!dbBytes;
@@ -431,7 +436,6 @@ async function initOfflineDict(){
       console.log('[离线词典] 使用 IndexedDB 缓存');
     }
 
-    // 2) 打开数据库
     setStatus('打开数据库…');
     try{
       state.db = new SQL.Database(dbBytes);
@@ -439,7 +443,6 @@ async function initOfflineDict(){
       throw new Error('打开 SQLite 失败：'+e.message);
     }
 
-    // 校验表结构
     let entryCount = 0;
     try{
       const stmt = state.db.prepare('SELECT count(*) AS c FROM entries');
@@ -452,7 +455,6 @@ async function initOfflineDict(){
     }
     if(!entryCount) throw new Error('SQLite entries 表为空，文件可能不完整');
 
-    // 3) 中文补充
     try{
       setStatus('加载中文补充…');
       const gzRes = await fetch('./dict/gloss_zh.jsonl.gz');
@@ -672,21 +674,18 @@ async function fetchGoogleTranslate(word){
 }
 
 async function fetchDefinition(word, surface){
-  // 词典就绪：优先本地
   if(state.dictReady){
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
-    }catch(e){ /* 本地没命中，走在线 */ }
+    }catch(e){}
   }
 
-  // 词典加载中：直接用在线兜底，避免每次查词都卡在等待
   if(state.dictPromise && !state.dictReady){
     try{
       const text = await fetchGoogleTranslate(word);
       if(text) return { text, source: 'Google 翻译（词典下载中）' };
-    }catch(e){ /* 在线也失败 */ }
-    // 在线失败则等本地（可能马上就好）
+    }catch(e){}
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
@@ -694,13 +693,11 @@ async function fetchDefinition(word, surface){
     throw new Error('词典正在下载且在线翻译失败');
   }
 
-  // 词典失败 / 未启动：先在线
   try{
     const text = await fetchGoogleTranslate(word);
     if(text) return { text, source: 'Google 翻译（词典不可用）' };
   }catch(e){}
 
-  // 最后尝试本地（可能被用户手动重试成功）
   try{
     const local = await fetchLocalDefinition(word, surface);
     if(local && local.text) return local;
@@ -752,7 +749,6 @@ async function renderArticle(text){
   if(!state.allTokens.length) container.innerHTML='<div class="empty-hint">没有可显示的文本</div>';
   $('#readerWrap').scrollTo?.({top:0,left:0,behavior:'auto'});
 
-  // 后台初始化词典（若已失败且用户未重试，不自动再试）
   if(!state.dictFailed){
     initOfflineDict().catch(()=>{});
   }
