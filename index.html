@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>日语阅读器 · 自用版</title>
+<title>日语阅读器 · 离线 SQLite 版</title>
 <style>
 html {
   --bg: #f5efe1; --bg-elev: #fffaf0; --fg: #2c2a26; --fg-dim: #8a8279;
@@ -141,9 +141,9 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
   <main id="readerWrap">
     <article id="readerContent">
       <div class="empty-hint">
-        <h2>📖 日语阅读器</h2>
-        <p>点击「载入文本」粘贴文章或输入网址，也可以载入示例。</p>
-        <p style="font-size:13px">首次载入需下载分词词典（约几 MB），请稍候。</p>
+        <h2>📖 日语阅读器 · 离线 SQLite 版</h2>
+        <p>点击「载入文本」粘贴文章，或载入示例。</p>
+        <p style="font-size:13px">首次载入需初始化分词器和离线词典，请耐心等待。</p>
         <button id="btnSampleEmpty" class="primary">载入示例</button>
       </div>
     </article>
@@ -154,6 +154,10 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 <div id="modal" class="modal hidden"><div class="modal-box" id="modalBox"></div></div>
 <div id="toast" class="toast hidden"></div>
 
+<!-- sql.js（inline 版本，无需单独 .wasm 文件） -->
+<script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm-inline.js"></script>
+<!-- pako 用于解压 gzip -->
+<script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
 <script type="module">
 import * as kuromoji from 'https://cdn.jsdelivr.net/npm/@patdx/kuromoji@1.0.4/+esm';
 
@@ -164,7 +168,6 @@ const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&l
 const kataToHira = s => s.replace(/[\u30A1-\u30F6]/g, m => String.fromCharCode(m.charCodeAt(0)-0x60));
 const isKanaOnly = s => /^[\u3040-\u309F\u30A0-\u30FFー]+$/.test(s);
 function toast(msg, ms=2200) { const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden'); clearTimeout(t._timer); t._timer=setTimeout(()=>t.classList.add('hidden'),ms); }
-function stripHtml(html){ const doc=new DOMParser().parseFromString(html||'','text/html'); return (doc.body.textContent||'').replace(/\s+/g,' ').trim(); }
 
 /* ================= 设置 ================= */
 const SETTINGS_KEY = 'jp_reader_settings_v1';
@@ -187,7 +190,7 @@ function saveVocab(v){ localStorage.setItem(VOCAB_KEY, JSON.stringify(v)); updat
 function updateVocabCount(){ const el=$('#vocabCount'); if(el) el.textContent=getVocab().length; }
 
 /* ================= 状态 ================= */
-const state = { tokenizer:null, tokenizerPromise:null, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0} };
+const state = { tokenizer:null, tokenizerPromise:null, db:null, zhGloss:null, dictReady:false, dictPromise:null, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0} };
 
 /* ================= 语音 ================= */
 function pickVoice(){ if(typeof speechSynthesis==='undefined')return; const vs=speechSynthesis.getVoices(); state.voice=vs.find(v=>/ja[-_]JP/i.test(v.lang))||vs.find(v=>/^ja/i.test(v.lang))||null; }
@@ -198,7 +201,7 @@ const DICT_BASE = 'https://cdn.jsdelivr.net/npm/@aiktb/kuromoji@1.0.2/dict/';
 async function getTokenizer(){
   if(state.tokenizer) return state.tokenizer;
   if(state.tokenizerPromise) return state.tokenizerPromise;
-  const statusEl=$('#status'); if(statusEl) statusEl.textContent='首次加载分词器（约几 MB）...';
+  const statusEl=$('#status'); if(statusEl) statusEl.textContent='加载分词器…';
   state.tokenizerPromise = (async()=>{
     const myLoader = {
       async loadArrayBuffer(url){
@@ -206,18 +209,213 @@ async function getTokenizer(){
         const uncompressed = filename.replace(/\.gz$/,'');
         const fullUrl = DICT_BASE + uncompressed;
         const res = await fetch(fullUrl);
-        if(!res.ok) throw new Error(`词典加载失败: ${res.status} ${fullUrl}`);
+        if(!res.ok) throw new Error(`分词词典加载失败: ${res.status}`);
         return await res.arrayBuffer();
       }
     };
-    const builder = new kuromoji.TokenizerBuilder({ loader: myLoader });
-    const tokenizer = await builder.build();
+    const tokenizer = await new kuromoji.TokenizerBuilder({ loader: myLoader }).build();
     state.tokenizer = tokenizer;
     if(statusEl) statusEl.textContent='分词器就绪';
     setTimeout(()=>{ if(statusEl && statusEl.textContent==='分词器就绪') statusEl.textContent=''; }, 2000);
     return tokenizer;
   })().catch(err=>{ state.tokenizerPromise=null; if(statusEl) statusEl.textContent='分词器加载失败'; throw err; });
   return state.tokenizerPromise;
+}
+
+/* ================= 离线词典初始化（sql.js + IndexedDB 缓存） ================= */
+/**
+ * gloss_zh.jsonl.gz 的实际字段：
+ *   { "word_form": "10つ", "accent": "1", "gloss": "十个" }
+ * 用 word_form 直接匹配，不依赖 ent_seq。
+ */
+const ZH_WORD_FIELD   = 'word_form';
+const ZH_GLOSS_FIELD  = 'gloss';
+const ZH_ACCENT_FIELD = 'accent';
+
+function openIDB(){
+  return new Promise((resolve,reject)=>{
+    const req = indexedDB.open('jp_reader_dict', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+async function idbGet(key){
+  try{ const db = await openIDB(); return await new Promise(res=>{ const tx=db.transaction('kv','readonly'); const g=tx.objectStore('kv').get(key); g.onsuccess=()=>res(g.result||null); g.onerror=()=>res(null); }); }catch{ return null; }
+}
+async function idbPut(key,val){
+  try{ const db = await openIDB(); await new Promise(res=>{ const tx=db.transaction('kv','readwrite'); tx.objectStore('kv').put(val,key); tx.oncomplete=res; tx.onerror=res; }); }catch{}
+}
+
+async function initOfflineDict(){
+  if(state.dictReady) return;
+  if(state.dictPromise) return state.dictPromise;
+
+  state.dictPromise = (async()=>{
+    const statusEl = $('#status');
+    if(statusEl) statusEl.textContent = '初始化离线词典…';
+
+    const SQL = await initSqlJs();
+
+    // 1) 优先从 IndexedDB 读缓存的数据库字节
+    let dbBytes = await idbGet('jmdict_db');
+    if(!dbBytes){
+      if(statusEl) statusEl.textContent = '下载离线词典（首次约 80 MB）…';
+      const res = await fetch('./dict/jmdict.sqlite');
+      if(!res.ok) throw new Error('jmdict.sqlite 加载失败 '+res.status+'（请确认 dict/jmdict.sqlite 存在）');
+      dbBytes = new Uint8Array(await res.arrayBuffer());
+      await idbPut('jmdict_db', dbBytes);
+    }
+    state.db = new SQL.Database(dbBytes);
+
+    // 2) 加载中文补充：按 word_form 建索引，值是该词的所有义项数组
+    try{
+      const gzRes = await fetch('./dict/gloss_zh.jsonl.gz');
+      if(gzRes.ok){
+        const gzBuf = new Uint8Array(await gzRes.arrayBuffer());
+        const jsonl = pako.ungzip(gzBuf, { to:'string' });
+        state.zhGloss = new Map();
+        for(const line of jsonl.split('\n')){
+          if(!line.trim()) continue;
+          try{
+            const obj = JSON.parse(line);
+            const word = String(obj[ZH_WORD_FIELD] ?? '').trim();
+            const gloss = String(obj[ZH_GLOSS_FIELD] ?? '').trim();
+            const accent = obj[ZH_ACCENT_FIELD] != null ? String(obj[ZH_ACCENT_FIELD]) : '';
+            if(!word || !gloss) continue;
+            const prev = state.zhGloss.get(word);
+            if(prev) prev.push({ gloss, accent });
+            else state.zhGloss.set(word, [{ gloss, accent }]);
+          }catch{}
+        }
+        console.log('[离线词典] 中文补充词条数：', state.zhGloss.size);
+      }
+    }catch(e){ console.warn('中文补充加载失败，将仅用英文释义', e); }
+
+    state.dictReady = true;
+    if(statusEl) statusEl.textContent = '离线词典就绪';
+    setTimeout(()=>{ if(statusEl && statusEl.textContent==='离线词典就绪') statusEl.textContent=''; }, 2500);
+  })().catch(err=>{
+    state.dictPromise = null;
+    if(statusEl) statusEl.textContent = '离线词典加载失败';
+    throw err;
+  });
+
+  return state.dictPromise;
+}
+
+/* ================= 本地查词 ================= */
+/** 用 JMdict 查词条 */
+function queryJMdict(word){
+  const db = state.db;
+  const stmt = db.prepare(`
+    SELECT DISTINCT e.ent_seq, s.glosses, s.pos
+    FROM entries e
+    JOIN senses s ON s.ent_seq = e.ent_seq
+    WHERE EXISTS (
+      SELECT 1 FROM json_each(e.kanji) WHERE json_each.value ->> 'written' = $w
+    ) OR EXISTS (
+      SELECT 1 FROM json_each(e.kana) WHERE json_each.value ->> 'written' = $w
+    )
+    LIMIT 8
+  `);
+  stmt.bind({ $w: word });
+  const rows = [];
+  while(stmt.step()) rows.push(stmt.getAsObject());
+  stmt.free();
+  return rows;
+}
+
+/**
+ * 查词主逻辑：
+ *   word    = 词典形（动词/形容词已还原）
+ *   surface = 页面原始表记
+ * 中文补充优先用 word 匹配，未命中再用 surface 兜底；
+ * JMdict 同理。
+ */
+async function fetchLocalDefinition(word, surface){
+  await initOfflineDict();
+  const db = state.db;
+  if(!db) throw new Error('离线词典未初始化');
+
+  // ---------- JMdict ----------
+  let rows = queryJMdict(word);
+  let matchedWord = word;
+  if(!rows.length && surface && surface !== word){
+    rows = queryJMdict(surface);
+    if(rows.length) matchedWord = surface;
+  }
+
+  // ---------- 中文补充 ----------
+  let zhEntries = state.zhGloss?.get(word) || [];
+  if(!zhEntries.length && surface && surface !== word){
+    zhEntries = state.zhGloss?.get(surface) || [];
+  }
+
+  // 中文释义文本（带音调）
+  const zhTexts = zhEntries.map(e => {
+    const acc = e.accent ? `（音调 ${e.accent}）` : '';
+    return e.gloss + acc;
+  });
+
+  // 英文释义 + 词性
+  const enTexts = [];
+  const posSet = new Set();
+  for(const r of rows){
+    let glosses = [];
+    try{ glosses = JSON.parse(r.glosses || '[]'); }catch{}
+    enTexts.push(...glosses.slice(0,2));
+    let pos = [];
+    try{ pos = JSON.parse(r.pos || '[]'); }catch{}
+    pos.forEach(p=>posSet.add(p));
+  }
+
+  const finalText = zhTexts.length
+    ? [...new Set(zhTexts)].slice(0,3).join('；')
+    : [...new Set(enTexts)].slice(0,4).join('; ');
+
+  if(!finalText){
+    throw new Error('离线词典中未找到「'+(matchedWord||word)+'」');
+  }
+
+  const posStr = [...posSet].slice(0,3).join(' / ');
+  return {
+    text: (posStr ? `【${posStr}】` : '') + finalText,
+    source: zhTexts.length ? '离线 JMdict + 中文补充' : '离线 JMdict（英文）'
+  };
+}
+
+/* ================= 在线兜底（可选） ================= */
+const PROXY = 'https://api.allorigins.win/get?url=';
+
+async function fetchGoogleTranslate(word){
+  const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=${encodeURIComponent(word)}`;
+  const res = await fetch(PROXY + encodeURIComponent(target));
+  if(!res.ok) throw new Error('Google 翻译代理 HTTP '+res.status);
+  const wrapper = await res.json();
+  let raw = wrapper.contents || '';
+  let translated = '';
+  try{ const arr = JSON.parse(raw); translated = (arr[0]||[]).map(s=>s[0]||'').join(''); }
+  catch{ translated = raw; }
+  translated = String(translated).trim();
+  if(!translated || translated===word) throw new Error('Google 翻译无结果');
+  return translated;
+}
+
+async function fetchDefinition(word, surface){
+  // 1) 本地词典优先
+  try{
+    const local = await fetchLocalDefinition(word, surface);
+    if(local && local.text) return local;
+  }catch(e){ /* 本地没有，继续在线兜底 */ }
+
+  // 2) 在线兜底：仅 Google 翻译（代理）
+  try{
+    const text = await fetchGoogleTranslate(word);
+    if(text) return { text, source: 'Google 翻译（在线兜底）' };
+  }catch(e){ /* 在线也失败 */ }
+
+  throw new Error('本地词典和在线兜底均未找到释义');
 }
 
 /* ================= 渲染文章 ================= */
@@ -262,6 +460,9 @@ async function renderArticle(text){
 
   if(!state.allTokens.length) container.innerHTML='<div class="empty-hint">没有可显示的文本</div>';
   $('#readerWrap').scrollTo?.({top:0,left:0,behavior:'auto'});
+
+  // 文章渲染完后，后台静默初始化离线词典，不阻塞阅读
+  initOfflineDict().catch(e=>console.warn('[离线词典] 初始化失败', e));
 }
 
 /* ================= 朗读与高亮 ================= */
@@ -300,107 +501,6 @@ function speakWord(text){
   speechSynthesis.speak(u);
 }
 
-/* ================= 多源释义查询 + Google 翻译（代理） ================= */
-const PROXY = 'https://api.allorigins.win/get?url=';
-
-/** 1) 日文 Wiktionary */
-async function fetchWiktionaryJA(word){
-  const url = `https://ja.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`;
-  const res = await fetch(url);
-  if(!res.ok) throw new Error('Wiktionary JA HTTP '+res.status);
-  const data = await res.json();
-  const groups = data.ja || [];
-  const parts = [];
-  for(const g of groups){
-    const defs = (g.definitions||[]).map(d => stripHtml(d.definition||'')).filter(Boolean);
-    if(defs.length){
-      const pos = g.partOfSpeech ? `【${g.partOfSpeech}】` : '';
-      parts.push(pos + defs.slice(0,2).join('；'));
-      if(parts.length>=2) break;
-    }
-  }
-  if(!parts.length) throw new Error('Wiktionary JA 无释义');
-  return parts.join(' ');
-}
-
-/** 2) Jisho（经代理） */
-async function fetchJishoEN(word){
-  const target = `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(word)}`;
-  const proxyUrl = PROXY + encodeURIComponent(target);
-  const res = await fetch(proxyUrl);
-  if(!res.ok) throw new Error('Jisho 代理 HTTP '+res.status);
-  const wrapper = await res.json();
-  const data = JSON.parse(wrapper.contents || '{}');
-  const entry = data?.data?.[0];
-  if(!entry) throw new Error('Jisho 无此词条');
-  const senses = entry.senses?.[0]?.english_definitions || [];
-  if(!senses.length) throw new Error('Jisho 释义为空');
-  const pos = entry.senses?.[0]?.parts_of_speech?.join('/') || '';
-  return (pos ? `[${pos}] ` : '') + senses.slice(0,3).join('；');
-}
-
-/** 3) Weblio 日中（经代理，优化解析） */
-async function fetchWeblioDefinition(word){
-  const target = `https://cjjc.weblio.jp/content/${encodeURIComponent(word)}`;
-  const proxyUrl = PROXY + encodeURIComponent(target);
-  const res = await fetch(proxyUrl);
-  if(!res.ok) throw new Error('Weblio 代理 HTTP '+res.status);
-  const wrapper = await res.json();
-  const html = wrapper.contents || '';
-  if(!html) throw new Error('Weblio 页面为空');
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const selectors = ['.content-explanation.jc','.content-explanation','.NetDicBody','.midashigo','div[class*="explanation"]','div[class*="definition"]'];
-  for(const sel of selectors){
-    const els = doc.querySelectorAll(sel);
-    for(const el of els){
-      let text = el.textContent.trim().replace(/\s+/g,' ');
-      if(text.length<5 || /^[0-9\s\W]+$/.test(text)) continue;
-      if(/ログイン|無料辞書|ヘルプ|サイトマップ/.test(text)) continue;
-      return text.slice(0,500);
-    }
-  }
-  throw new Error('Weblio 未提取到释义');
-}
-
-/** 4) Google 翻译（经代理，非官方免费端点，无需 Key） */
-async function fetchGoogleTranslate(word){
-  const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=${encodeURIComponent(word)}`;
-  const proxyUrl = PROXY + encodeURIComponent(target);
-  const res = await fetch(proxyUrl);
-  if(!res.ok) throw new Error('Google 翻译代理 HTTP '+res.status);
-  const wrapper = await res.json();
-  let raw = wrapper.contents || '';
-  // allorigins 可能返回 JSON 字符串或纯文本，统一解析
-  let translated = '';
-  try{
-    const arr = JSON.parse(raw);
-    translated = (arr[0]||[]).map(seg=>seg[0]||'').join('');
-  }catch{
-    translated = raw;
-  }
-  translated = String(translated).trim();
-  if(!translated || translated===word) throw new Error('Google 翻译无结果');
-  return translated;
-}
-
-/** 级联：日文 Wiktionary → Jisho → Weblio 日中 → Google 翻译 */
-async function fetchDefinition(word){
-  const sources = [
-    ['日文 Wiktionary', fetchWiktionaryJA],
-    ['Jisho (英)',       fetchJishoEN],
-    ['Weblio 日中',     fetchWeblioDefinition],
-    ['Google 翻译',      fetchGoogleTranslate]
-  ];
-  const errors = [];
-  for(const [name, fn] of sources){
-    try{
-      const text = await fn(word);
-      if(text && text.trim()) return { text: text.trim(), source: name };
-    }catch(e){ errors.push(name+': '+e.message); }
-  }
-  throw new Error('未找到释义（'+errors.join('；')+'）');
-}
-
 /* ================= 小窗 ================= */
 function positionPopup(x,y){
   const p=$('#popup'); const rect=p.getBoundingClientRect(); const pad=12;
@@ -430,7 +530,7 @@ function showPopup(tokIdx,x,y){
       ${posStr?`<span class="tag">${escapeHtml(posStr)}</span>`:''}
       ${isConj?`<span class="tag">词典形：${escapeHtml(tok.basic)}</span>`:''}
     </div>
-    <div class="popup-def" id="popupDef"><span class="loading">正在查询释义…</span></div>
+    <div class="popup-def" id="popupDef"><span class="loading">正在查询离线词典…</span></div>
     <div class="popup-actions">
       <button data-act="speak">🔊 发音</button>
       <button data-act="add">⭐ 加入生词本</button>
@@ -440,8 +540,6 @@ function showPopup(tokIdx,x,y){
       <a href="https://www.weblio.jp/content/${encodeURIComponent(query)}" target="_blank" rel="noopener">Weblio 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(query)}" target="_blank" rel="noopener">コトバンク</a>
       <a href="https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(query)}" target="_blank" rel="noopener">OJAD</a>
-      <a href="https://translate.google.com/?sl=ja&tl=zh-CN&text=${encodeURIComponent(query)}&op=translate" target="_blank" rel="noopener">Google 翻译</a>
-      <a href="https://www.bing.com/translator?from=ja&to=zh-Hans&text=${encodeURIComponent(query)}" target="_blank" rel="noopener">Bing 翻译</a>
     </div>
   `;
 
@@ -454,7 +552,7 @@ function showPopup(tokIdx,x,y){
 
   const defEl = popup.querySelector('#popupDef');
   const myIdx = tokIdx;
-  fetchDefinition(query)
+  fetchDefinition(query, tok.surface)
     .then(r=>{
       if(state.allTokens[myIdx]?.surface !== tok.surface) return;
       defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`;
@@ -519,106 +617,20 @@ function openLoadModal(){
   openModal(`
     <div class="modal-head"><h2>载入文本</h2><button class="close-btn" data-close>✕</button></div>
     <div class="modal-body">
-      <div class="tabs">
-        <button class="tab active" data-tab="paste">粘贴文本</button>
-        <button class="tab" data-tab="url">网页 URL</button>
-      </div>
-      <div class="tab-panel" data-panel="paste">
-        <p class="hint">粘贴日语正文，或粘贴网页 HTML 源码后解析。</p>
-        <textarea id="pasteArea" rows="10" placeholder="在此粘贴日语文本或 HTML 源码..."></textarea>
-        <div class="row-btns">
-          <button id="btnParse" class="primary">解析并阅读</button>
-          <button id="btnSample">填入示例</button>
-        </div>
-      </div>
-      <div class="tab-panel hidden" data-panel="url">
-        <p class="hint">通过公共 CORS 代理获取网页 HTML，再用 Readability 提取正文。部分网站可能因反爬或代理限制而失败，此时请改用粘贴方式。</p>
-        <input id="urlInput" type="url" placeholder="https://example.com/article" style="width:100%">
-        <div class="row-btns">
-          <button id="btnLoadUrl" class="primary">抓取并阅读</button>
-        </div>
+      <p class="hint">粘贴日语正文即可。离线词典自动初始化，查词不再依赖网络代理。</p>
+      <textarea id="pasteArea" rows="10" placeholder="在此粘贴日语文本..."></textarea>
+      <div class="row-btns">
+        <button id="btnParse" class="primary">解析并阅读</button>
+        <button id="btnSample">填入示例</button>
       </div>
     </div>
   `);
-  $$('#modalBox .tab').forEach(tab=>{
-    tab.onclick=()=>{
-      $$('#modalBox .tab').forEach(t=>t.classList.toggle('active',t===tab));
-      $$('#modalBox .tab-panel').forEach(p=>p.classList.toggle('hidden',p.dataset.panel!==tab.dataset.tab));
-    };
-  });
   $('#modalBox [data-close]').onclick=closeModal;
   $('#btnSample').onclick=()=>{ $('#pasteArea').value=SAMPLE; };
-  $('#btnParse').onclick=async()=>{
+  $('#btnParse').onclick=()=>{
     const raw=$('#pasteArea').value.trim(); if(!raw){ toast('请先粘贴文本'); return; }
-    closeModal(); await loadFromRaw(raw);
+    closeModal(); renderArticle(raw);
   };
-  $('#btnLoadUrl').onclick=async()=>{
-    const url=$('#urlInput').value.trim(); if(!url){ toast('请输入 URL'); return; }
-    closeModal(); await loadFromUrl(url);
-  };
-}
-
-async function loadFromRaw(raw){
-  const isHtml = /<html[\s>]|<body[\s>]|<div[\s>]|<p[\s>]/i.test(raw);
-  if(isHtml){
-    try{ await loadReadability(); }catch{}
-    const { text } = extractArticle(raw);
-    renderArticle(text);
-  } else {
-    renderArticle(raw);
-  }
-}
-
-async function loadFromUrl(url){
-  try{
-    const proxyUrl = PROXY + encodeURIComponent(url);
-    const res = await fetch(proxyUrl);
-    if(!res.ok) throw new Error('代理 HTTP '+res.status);
-    const data = await res.json();
-    const html = data.contents || '';
-    if(!html) throw new Error('未获取到网页内容');
-    try{ await loadReadability(); }catch{}
-    const { title, text } = extractArticle(html);
-    if(!text || !text.trim()) throw new Error('未能抽取到正文');
-    renderArticle(text);
-    if(title) toast('已载入：'+title);
-  }catch(e){
-    toast('抓取失败：'+e.message+'。请改用粘贴方式。',4000);
-    console.warn(e);
-  }
-}
-
-/* ================= Readability ================= */
-function loadReadability(){
-  if(window.Readability) return Promise.resolve();
-  return new Promise((resolve,reject)=>{
-    const s=document.createElement('script');
-    s.src='https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
-    s.onload=resolve; s.onerror=reject; document.head.appendChild(s);
-  });
-}
-function extractArticle(html){
-  const doc=new DOMParser().parseFromString(html,'text/html');
-  doc.querySelectorAll('script,style,noscript,iframe,svg,form,button').forEach(n=>n.remove());
-  let title=doc.title||''; let text='';
-  if(window.Readability){
-    try{ const a=new Readability(doc).parse(); if(a?.textContent?.trim()){ title=a.title||title; text=a.textContent; } }catch(e){}
-  }
-  if(!text){ text=extractTextFromDoc(doc); }
-  return { title, text };
-}
-function extractTextFromDoc(doc){
-  const block=new Set(['P','DIV','BR','LI','H1','H2','H3','H4','H5','H6','SECTION','ARTICLE','BLOCKQUOTE','TR','TD','PRE']);
-  let out='';
-  (function walk(n){
-    if(n.nodeType===3){ out+=n.nodeValue; return; }
-    if(n.nodeType!==1) return;
-    if(['SCRIPT','STYLE','NOSCRIPT'].includes(n.tagName)) return;
-    const b=block.has(n.tagName); if(b&&out&&!out.endsWith('\n')) out+='\n';
-    for(const c of n.childNodes) walk(c);
-    if(b) out+='\n';
-  })(doc.body);
-  return out.replace(/\n{3,}/g,'\n\n').trim();
 }
 
 /* ================= 设置面板 ================= */
@@ -700,7 +712,7 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-console.log('[日语阅读器] 已就绪，分词器将在首次载入文本时初始化。');
+console.log('[日语阅读器] SQLite 离线版已就绪。词典将在首次载入文章后后台初始化。');
 </script>
 </body>
 </html>
