@@ -1,0 +1,1673 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="paper" data-font="sans">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>日语阅读器 · 自用版</title>
+<style>
+/* ============ 主题变量 ============ */
+html {
+  --bg: #f5efe1;
+  --bg-elev: #fffaf0;
+  --fg: #2c2a26;
+  --fg-dim: #8a8279;
+  --accent: #a67c52;
+  --accent-fg: #fff;
+  --hl: #ffe9a8;
+  --border: #e0d6c3;
+  --font-size: 18px;
+  --line-height: 1.9;
+  --shadow: 0 8px 30px rgba(0,0,0,.15);
+}
+html[data-theme="paper"] {
+  --bg: #f5efe1; --bg-elev: #fffaf0; --fg: #2c2a26; --fg-dim: #8a8279;
+  --accent: #a67c52; --hl: #ffe9a8; --border: #e0d6c3;
+}
+html[data-theme="white"] {
+  --bg: #ffffff; --bg-elev: #f7f9fc; --fg: #1f2328; --fg-dim: #7a828a;
+  --accent: #4a7ac7; --hl: #cfe6ff; --border: #e3e8ee;
+}
+html[data-theme="green"] {
+  --bg: #e8f0e3; --bg-elev: #f3f8ef; --fg: #26312a; --fg-dim: #6f7d70;
+  --accent: #5a8a5a; --hl: #ffe9a8; --border: #d2e0cb;
+}
+html[data-theme="dark"] {
+  --bg: #1e2024; --bg-elev: #2a2d33; --fg: #d8d8d8; --fg-dim: #8b9199;
+  --accent: #7aa2e0; --hl: #3a4a6a; --border: #3a3f47;
+  --shadow: 0 8px 30px rgba(0,0,0,.5);
+}
+html[data-font="sans"] {
+  --font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", "Yu Gothic", "Microsoft YaHei", sans-serif;
+}
+html[data-font="serif"] {
+  --font-family: "Hiragino Mincho ProN", "Noto Serif JP", "Yu Mincho", "Songti SC", serif;
+}
+html[data-font="rounded"] {
+  --font-family: "Hiragino Maru Gothic ProN", "M PLUS Rounded 1c", "Yu Gothic", sans-serif;
+}
+
+/* ============ 基础 ============ */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-family);
+  font-size: 15px;
+  transition: background .25s, color .25s;
+  -webkit-font-smoothing: antialiased;
+}
+.hidden { display: none !important; }
+button {
+  font-family: inherit;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 14px;
+  transition: all .15s;
+}
+button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+button:disabled { opacity: .5; cursor: not-allowed; }
+button.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+button.primary:hover { opacity: .9; color: var(--accent-fg); }
+input, textarea, select {
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  outline: none;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+textarea { resize: vertical; width: 100%; }
+
+/* ============ 布局 ============ */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+#toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  flex-wrap: wrap;
+}
+.brand {
+  font-weight: 700;
+  font-size: 15px;
+  margin-right: 6px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.spacer { flex: 1; }
+#status {
+  font-size: 12px;
+  color: var(--fg-dim);
+  white-space: nowrap;
+}
+#vocabCount {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin-left: 4px;
+  font-size: 12px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  text-align: center;
+}
+
+#readerWrap {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 32px 24px 120px;
+}
+#readerContent {
+  max-width: 760px;
+  margin: 0 auto;
+  font-size: var(--font-size);
+  line-height: var(--line-height);
+  font-family: var(--font-family);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+#readerContent p {
+  margin: 0 0 1.2em;
+  text-indent: 0;
+}
+#readerContent .tok {
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background .12s;
+  padding: 1px 0;
+}
+#readerContent .tok:hover { background: var(--hl); }
+#readerContent .tok.hl { background: var(--hl); box-shadow: 0 0 0 1px var(--hl); }
+rt {
+  font-size: 0.5em;
+  color: var(--fg-dim);
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+body.no-ruby rt { display: none; }
+
+/* 纵排 */
+body.vertical #readerWrap {
+  overflow-y: hidden;
+  overflow-x: auto;
+  padding: 32px 48px 32px 32px;
+}
+body.vertical #readerContent {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  height: 100%;
+  max-width: none;
+  max-height: calc(100vh - 140px);
+}
+body.vertical #readerContent p {
+  margin: 0 0 0 1.2em;
+}
+body.vertical #readerContent .tok { padding: 0 1px; }
+
+/* ============ 空状态 ============ */
+.empty-hint {
+  text-align: center;
+  color: var(--fg-dim);
+  padding: 80px 20px;
+  font-size: 15px;
+  line-height: 2;
+}
+.empty-hint h2 { color: var(--fg); font-size: 22px; margin-bottom: 12px; }
+.empty-hint button { margin-top: 16px; }
+
+/* ============ 弹出小窗 ============ */
+.popup {
+  position: fixed;
+  z-index: 1000;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  max-height: 70vh;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  font-size: 14px;
+  line-height: 1.6;
+  animation: popIn .14s ease-out;
+}
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(-4px) scale(.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.popup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.popup-word { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.word-main {
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--fg);
+}
+.word-reading {
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+.popup-close {
+  border: none;
+  background: transparent;
+  font-size: 16px;
+  color: var(--fg-dim);
+  padding: 2px 6px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+.popup-close:hover { color: var(--fg); }
+.popup-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--fg-dim);
+  border: 1px solid var(--border);
+}
+.popup-row {
+  margin: 6px 0;
+  font-size: 13px;
+}
+.popup-row b { color: var(--fg-dim); font-weight: 600; margin-right: 6px; }
+.popup-sentence {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--fg);
+  line-height: 1.75;
+}
+.popup-sentence mark {
+  background: var(--hl);
+  color: var(--fg);
+  font-weight: 700;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.popup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 8px;
+}
+.popup-actions button { flex: 1 1 auto; font-size: 13px; padding: 6px 8px; }
+.popup-links {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+.popup-links a {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.popup-links a:hover { background: var(--bg); }
+.popup-ai {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--bg);
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.75;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.ai-tip { color: var(--fg-dim); }
+.ai-tip.error { color: #d9534f; }
+
+/* ============ 模态框 ============ */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: rgba(0,0,0,.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.modal-box {
+  width: 100%;
+  max-width: 560px;
+  max-height: 88vh;
+  overflow-y: auto;
+  background: var(--bg-elev);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  animation: popIn .16s ease-out;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+  z-index: 1;
+}
+.modal-head h2 { margin: 0; font-size: 17px; }
+.modal-head .count {
+  font-size: 13px;
+  color: var(--fg-dim);
+  font-weight: 400;
+  margin-left: 6px;
+}
+.close-btn {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  color: var(--fg-dim);
+  padding: 2px 8px;
+}
+.modal-body { padding: 18px 20px 22px; }
+.hint {
+  font-size: 13px;
+  color: var(--fg-dim);
+  margin: 0 0 12px;
+  line-height: 1.7;
+}
+.row-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+.tab {
+  border-radius: 8px;
+  font-size: 13px;
+  padding: 6px 14px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--fg-dim);
+}
+.tab.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.tab-panel { animation: fadeIn .15s; }
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* ============ 设置面板 ============ */
+.setting-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.setting-row label {
+  flex: 0 0 90px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+.setting-row input[type="range"] { flex: 1 1 120px; accent-color: var(--accent); }
+.setting-row .val {
+  font-size: 12px;
+  color: var(--fg-dim);
+  min-width: 48px;
+  text-align: right;
+}
+.setting-row input[type="text"],
+.setting-row input[type="password"],
+.setting-row input[type="url"],
+.setting-row select {
+  flex: 1 1 200px;
+}
+.seg {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.seg button {
+  font-size: 13px;
+  padding: 5px 12px;
+  border-radius: 8px;
+}
+.seg button.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: var(--accent);
+}
+.switch { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.switch input { width: 18px; height: 18px; accent-color: var(--accent); }
+.section-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  color: var(--fg-dim);
+  text-transform: uppercase;
+  margin: 22px 0 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.section-title:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+
+/* ============ 生词本 ============ */
+.vocab-list { display: flex; flex-direction: column; gap: 10px; }
+.vocab-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: var(--bg);
+}
+.vc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vc-word { font-size: 20px; font-weight: 700; }
+.vc-reading { font-size: 13px; color: var(--fg-dim); margin-left: 8px; }
+.vc-actions { display: flex; gap: 4px; }
+.vc-actions button {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  font-size: 15px;
+}
+.vc-meta { display: flex; flex-wrap: wrap; gap: 5px; margin: 6px 0; }
+.vc-sentence {
+  font-size: 13px;
+  color: var(--fg-dim);
+  margin: 6px 0;
+  line-height: 1.65;
+  padding-left: 8px;
+  border-left: 2px solid var(--border);
+}
+.vc-exp {
+  margin: 8px 0;
+  font-size: 13px;
+}
+.vc-exp summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 13px;
+  user-select: none;
+}
+.vc-exp div {
+  margin-top: 6px;
+  padding: 8px 10px;
+  background: var(--bg-elev);
+  border-radius: 8px;
+  line-height: 1.75;
+}
+.vc-review {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.vc-review button { font-size: 12px; padding: 4px 10px; }
+.vc-due {
+  font-size: 11px;
+  color: var(--fg-dim);
+  margin-left: auto;
+}
+
+/* ============ Toast ============ */
+.toast {
+  position: fixed;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3000;
+  background: var(--fg);
+  color: var(--bg);
+  padding: 10px 20px;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: var(--shadow);
+  animation: toastIn .2s ease-out;
+  max-width: 80vw;
+  text-align: center;
+}
+@keyframes toastIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(10px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
+
+/* ============ 滚动条 ============ */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
+  border: 2px solid var(--bg);
+}
+::-webkit-scrollbar-thumb:hover { background: var(--fg-dim); }
+
+/* ============ 响应式 ============ */
+@media (max-width: 640px) {
+  #toolbar { padding: 8px 10px; gap: 6px; }
+  .brand { font-size: 13px; }
+  #toolbar button { font-size: 13px; padding: 5px 9px; }
+  #status { display: none; }
+  #readerWrap { padding: 20px 16px 100px; }
+  .popup { width: calc(100vw - 20px); }
+  .modal-box { border-radius: 12px; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div class="brand">📖 日语阅读器</div>
+    <button id="btnLoad">载入文本</button>
+    <button id="btnSpeak">▶ 朗读</button>
+    <button id="btnStop">■ 停止</button>
+    <button id="btnSettings">⚙ 设置</button>
+    <button id="btnVocab">📚 生词本<span id="vocabCount">0</span></button>
+    <div class="spacer"></div>
+    <div id="status">加载分词器...</div>
+  </header>
+
+  <main id="readerWrap">
+    <article id="readerContent">
+      <div class="empty-hint">
+        <h2>📖 日语阅读器</h2>
+        <p>点击「载入文本」粘贴日语文章，或直接载入示例。</p>
+        <p style="font-size:13px">点击词语可查看读音、词性、词典形，并加入生词本。</p>
+        <button id="btnSampleEmpty" class="primary">载入示例</button>
+      </div>
+    </article>
+  </main>
+</div>
+
+<!-- 弹出小窗 -->
+<div id="popup" class="popup hidden"></div>
+
+<!-- 模态框 -->
+<div id="modal" class="modal hidden">
+  <div class="modal-box" id="modalBox"></div>
+</div>
+
+<!-- Toast -->
+<div id="toast" class="toast hidden"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/build/kuromoji.min.js"></script>
+<script>
+'use strict';
+
+/* =========================================================
+   工具函数
+   ========================================================= */
+const $ = sel => document.querySelector(sel);
+const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[c]));
+
+const kataToHira = s => s.replace(/[\u30A1-\u30F6]/g, m =>
+  String.fromCharCode(m.charCodeAt(0) - 0x60));
+
+const isKanaOnly = s => /^[\u3040-\u309F\u30A0-\u30FFー]+$/.test(s);
+
+function toast(msg, ms = 2000) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.remove('hidden');
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.add('hidden'), ms);
+}
+
+/* =========================================================
+   设置
+   ========================================================= */
+const SETTINGS_KEY = 'jp_reader_settings_v1';
+const DEFAULT_SETTINGS = {
+  fontSize: 18,
+  lineHeight: 1.9,
+  fontFamily: 'sans',
+  theme: 'paper',
+  vertical: false,
+  ruby: true,
+  rate: 1.0,
+  pitch: 1.0,
+  apiEndpoint: 'https://api.openai.com/v1/chat/completions',
+  apiKey: '',
+  apiModel: 'gpt-4o-mini'
+};
+
+let settings = loadSettings();
+
+function loadSettings() {
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+function saveSettings() {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
+function applySettings() {
+  const root = document.documentElement;
+  root.style.setProperty('--font-size', settings.fontSize + 'px');
+  root.style.setProperty('--line-height', settings.lineHeight);
+  root.dataset.theme = settings.theme;
+  root.dataset.font = settings.fontFamily;
+  document.body.classList.toggle('vertical', !!settings.vertical);
+  document.body.classList.toggle('no-ruby', !settings.ruby);
+}
+
+/* =========================================================
+   生词本
+   ========================================================= */
+const VOCAB_KEY = 'jp_reader_vocab_v1';
+
+function getVocab() {
+  try { return JSON.parse(localStorage.getItem(VOCAB_KEY) || '[]'); }
+  catch { return []; }
+}
+function saveVocab(v) {
+  localStorage.setItem(VOCAB_KEY, JSON.stringify(v));
+  updateVocabCount();
+}
+function updateVocabCount() {
+  const el = $('#vocabCount');
+  if (el) el.textContent = getVocab().length;
+}
+
+/* =========================================================
+   状态
+   ========================================================= */
+const state = {
+  tokenizer: null,
+  allTokens: [],
+  sentences: [],
+  speaking: false,
+  speakSeq: 0,
+  currentPopupToken: null,
+  lastClick: { x: 0, y: 0 },
+  voice: null
+};
+
+/* =========================================================
+   语音
+   ========================================================= */
+function pickVoice() {
+  if (typeof speechSynthesis === 'undefined') return;
+  const voices = speechSynthesis.getVoices();
+  state.voice =
+    voices.find(v => /ja[-_]JP/i.test(v.lang)) ||
+    voices.find(v => /^ja/i.test(v.lang)) ||
+    null;
+}
+if (typeof speechSynthesis !== 'undefined') {
+  speechSynthesis.addEventListener?.('voiceschanged', pickVoice);
+  pickVoice();
+}
+
+/* =========================================================
+   分词器初始化
+   ========================================================= */
+function initTokenizer() {
+  return new Promise((resolve, reject) => {
+    if (!window.kuromoji) return reject(new Error('kuromoji 未加载'));
+    const statusEl = $('#status');
+    if (statusEl) statusEl.textContent = '加载分词器...';
+    kuromoji.builder({
+      dicPath: 'https://cdn.jsdelivr.net/npm/kuromoji@0.1.2/dict/'
+    }).build((err, tk) => {
+      if (err) return reject(err);
+      state.tokenizer = tk;
+      if (statusEl) statusEl.textContent = '分词器就绪';
+      setTimeout(() => { if (statusEl) statusEl.textContent = ''; }, 2000);
+      resolve(tk);
+    });
+  });
+}
+
+/* =========================================================
+   正文抽取（Readability 优先）
+   ========================================================= */
+function loadReadability() {
+  if (window.Readability) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdn.jsdelivr.net/npm/@mozilla/readability@0.5.0/Readability.js';
+    s.onload = resolve;
+    s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+function extractArticle(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script,style,noscript,iframe,svg,form,button').forEach(n => n.remove());
+
+  let title = doc.title || '';
+  let text = '';
+
+  if (window.Readability) {
+    try {
+      const article = new Readability(doc).parse();
+      if (article && article.textContent && article.textContent.trim().length > 0) {
+        title = article.title || title;
+        text = article.textContent;
+      }
+    } catch (e) {
+      console.warn('Readability 解析失败', e);
+    }
+  }
+
+  if (!text) {
+    text = extractTextFromDoc(doc);
+  }
+  return { title, text };
+}
+
+function extractTextFromDoc(doc) {
+  const blockTags = new Set([
+    'P','DIV','BR','LI','H1','H2','H3','H4','H5','H6',
+    'SECTION','ARTICLE','BLOCKQUOTE','TR','TD','PRE'
+  ]);
+  let out = '';
+  function walk(node) {
+    if (node.nodeType === 3) { out += node.nodeValue; return; }
+    if (node.nodeType !== 1) return;
+    const tag = node.tagName;
+    if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT') return;
+    const block = blockTags.has(tag);
+    if (block && out && !out.endsWith('\n')) out += '\n';
+    for (const child of node.childNodes) walk(child);
+    if (block) out += '\n';
+  }
+  if (doc.body) walk(doc.body);
+  return out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/* =========================================================
+   渲染文章（分词 + 包裹）
+   ========================================================= */
+function renderArticle(text) {
+  if (!state.tokenizer) {
+    toast('分词器还在加载，请稍候再试');
+    return;
+  }
+  const container = $('#readerContent');
+  container.innerHTML = '';
+  state.allTokens = [];
+  state.sentences = [];
+
+  const paragraphs = String(text)
+    .split(/\n+/)
+    .map(p => p.trim())
+    .filter(p => p.length > 0);
+
+  if (!paragraphs.length) {
+    container.innerHTML = '<div class="empty-hint">没有可显示的文本</div>';
+    return;
+  }
+
+  // 1) 全部分词
+  const flat = [];
+  paragraphs.forEach((para, pi) => {
+    let tokens;
+    try {
+      tokens = state.tokenizer.tokenize(para);
+    } catch (e) {
+      console.warn('分词失败，按字处理', e);
+      tokens = Array.from(para).map(ch => ({
+        surface_form: ch, reading: '', pos: '', pos_detail_1: '',
+        basic_form: ch, conjugated_type: '', conjugated_form: ''
+      }));
+    }
+    tokens.forEach(t => flat.push({ t, paraIdx: pi }));
+  });
+
+  // 2) 切句
+  let cur = null;
+  flat.forEach((item, i) => {
+    if (!cur) {
+      cur = { text: '', tokenIdxs: [] };
+      state.sentences.push(cur);
+    }
+    const si = state.sentences.length - 1;
+    item.sentIdx = si;
+    cur.tokenIdxs.push(i);
+    cur.text += item.t.surface_form;
+    if (/[。．！？!?]$/.test(item.t.surface_form)) cur = null;
+  });
+
+  // 3) 渲染
+  let curPara = -1;
+  let pEl = null;
+
+  flat.forEach((item, i) => {
+    if (item.paraIdx !== curPara) {
+      curPara = item.paraIdx;
+      pEl = document.createElement('p');
+      container.appendChild(pEl);
+    }
+
+    const t = item.t;
+    const surface = t.surface_form || '';
+    const reading = t.reading ? kataToHira(t.reading) : '';
+
+    const span = document.createElement('span');
+    span.className = 'tok';
+    span.dataset.i = i;
+
+    const needRuby =
+      reading &&
+      reading !== surface &&
+      !isKanaOnly(surface) &&
+      /[\u4e00-\u9fff]/.test(surface);
+
+    if (needRuby) {
+      const ruby = document.createElement('ruby');
+      ruby.textContent = surface;
+      const rt = document.createElement('rt');
+      rt.textContent = reading;
+      ruby.appendChild(rt);
+      span.appendChild(ruby);
+    } else {
+      span.textContent = surface;
+    }
+
+    pEl.appendChild(span);
+
+    state.allTokens.push({
+      surface,
+      reading,
+      pos: t.pos || '',
+      posDetail: t.pos_detail_1 && t.pos_detail_1 !== '*' ? t.pos_detail_1 : '',
+      basic: t.basic_form && t.basic_form !== '*' ? t.basic_form : surface,
+      conjType: t.conjugated_type && t.conjugated_type !== '*' ? t.conjugated_type : '',
+      conjForm: t.conjugated_form && t.conjugated_form !== '*' ? t.conjugated_form : '',
+      sentIdx: item.sentIdx,
+      el: span
+    });
+  });
+
+  if (!state.allTokens.length) {
+    container.innerHTML = '<div class="empty-hint">没有可显示的文本</div>';
+  }
+
+  // 滚动回顶部
+  $('#readerWrap').scrollTo?.({ top: 0, left: 0, behavior: 'auto' });
+}
+
+/* =========================================================
+   句子高亮 + 朗读
+   ========================================================= */
+function highlightSentence(si) {
+  state.allTokens.forEach(t => {
+    if (t.el) t.el.classList.remove('hl');
+  });
+  if (si == null || si < 0) return;
+  const sent = state.sentences[si];
+  if (!sent) return;
+  sent.tokenIdxs.forEach(i => {
+    const t = state.allTokens[i];
+    if (t && t.el) t.el.classList.add('hl');
+  });
+  const firstIdx = sent.tokenIdxs[0];
+  const firstEl = state.allTokens[firstIdx]?.el;
+  if (firstEl) {
+    try {
+      firstEl.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'auto' });
+    } catch { /* 忽略 */ }
+  }
+}
+
+function stopSpeak() {
+  state.speaking = false;
+  state.speakSeq++;
+  if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  highlightSentence(-1);
+}
+
+function startSpeak() {
+  if (!state.sentences.length) { toast('没有可朗读的内容'); return; }
+  if (typeof speechSynthesis === 'undefined') { toast('当前浏览器不支持语音合成'); return; }
+
+  stopSpeak();
+  state.speaking = true;
+  const mySeq = ++state.speakSeq;
+  let i = 0;
+
+  const next = () => {
+    if (!state.speaking || mySeq !== state.speakSeq) return;
+    if (i >= state.sentences.length) {
+      state.speaking = false;
+      highlightSentence(-1);
+      return;
+    }
+
+    const sent = state.sentences[i];
+    const text = (sent.text || '').trim();
+    if (!text) { i++; next(); return; }
+
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ja-JP';
+    if (state.voice) u.voice = state.voice;
+    u.rate = Math.max(0.1, Math.min(10, Number(settings.rate) || 1));
+    u.pitch = Math.max(0, Math.min(2, Number(settings.pitch) || 1));
+
+    u.onstart = () => {
+      if (mySeq === state.speakSeq) highlightSentence(i);
+    };
+    u.onend = () => {
+      if (mySeq === state.speakSeq) { i++; next(); }
+    };
+    u.onerror = () => {
+      if (mySeq === state.speakSeq) { i++; next(); }
+    };
+
+    speechSynthesis.speak(u);
+  };
+
+  next();
+}
+
+function speakWord(text) {
+  if (!text || typeof speechSynthesis === 'undefined') return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'ja-JP';
+  if (state.voice) u.voice = state.voice;
+  u.rate = Math.min(Number(settings.rate) || 1, 1.2);
+  u.pitch = Number(settings.pitch) || 1;
+  speechSynthesis.speak(u);
+}
+
+/* =========================================================
+   弹出小窗
+   ========================================================= */
+function getSentenceWithHighlight(tokIdx) {
+  const tok = state.allTokens[tokIdx];
+  if (!tok) return '';
+  const sent = state.sentences[tok.sentIdx];
+  if (!sent) return escapeHtml(tok.surface);
+
+  let offset = 0;
+  for (const ti of sent.tokenIdxs) {
+    if (ti === tokIdx) break;
+    offset += (state.allTokens[ti].surface || '').length;
+  }
+  const text = sent.text || '';
+  const target = text.slice(offset, offset + (tok.surface || '').length);
+  return escapeHtml(text.slice(0, offset)) +
+    '<mark>' + escapeHtml(target) + '</mark>' +
+    escapeHtml(text.slice(offset + (tok.surface || '').length));
+}
+
+function positionPopup(x, y) {
+  const p = $('#popup');
+  const rect = p.getBoundingClientRect();
+  const pad = 12;
+  let left = x + 14;
+  let top = y + 14;
+
+  if (left + rect.width > window.innerWidth - pad) left = x - rect.width - 14;
+  if (top + rect.height > window.innerHeight - pad) top = y - rect.height - 14;
+
+  left = Math.max(pad, Math.min(left, window.innerWidth - rect.width - pad));
+  top = Math.max(pad, Math.min(top, window.innerHeight - rect.height - pad));
+
+  p.style.left = left + 'px';
+  p.style.top = top + 'px';
+}
+
+function showPopup(tokIdx, x, y) {
+  const tok = state.allTokens[tokIdx];
+  if (!tok) return;
+
+  state.currentPopupToken = tokIdx;
+  state.lastClick = { x, y };
+
+  const popup = $('#popup');
+  const sentHtml = getSentenceWithHighlight(tokIdx);
+  const posStr = [tok.pos, tok.posDetail].filter(Boolean).join(' · ');
+  const conjStr = [tok.conjType, tok.conjForm].filter(Boolean).join(' · ');
+  const isConjugated = tok.basic && tok.basic !== tok.surface;
+  const query = tok.basic || tok.surface;
+
+  popup.innerHTML = `
+    <div class="popup-head">
+      <div class="popup-word">
+        <span class="word-main">${escapeHtml(tok.surface)}</span>
+        ${tok.reading && tok.reading !== tok.surface
+          ? `<span class="word-reading">${escapeHtml(tok.reading)}</span>` : ''}
+      </div>
+      <button class="popup-close" title="关闭">✕</button>
+    </div>
+    <div class="popup-meta">
+      ${posStr ? `<span class="tag">${escapeHtml(posStr)}</span>` : ''}
+      ${conjStr ? `<span class="tag">${escapeHtml(conjStr)}</span>` : ''}
+      ${isConjugated ? `<span class="tag">词典形：${escapeHtml(tok.basic)}</span>` : ''}
+    </div>
+    <div class="popup-sentence">${sentHtml}</div>
+    <div class="popup-actions">
+      <button data-act="speak">🔊 发音</button>
+      <button data-act="ai">🤖 AI 讲解</button>
+      <button data-act="add">⭐ 加入生词本</button>
+    </div>
+    <div class="popup-links">
+      <a href="https://www.weblio.jp/content/${encodeURIComponent(query)}" target="_blank" rel="noopener">Weblio</a>
+      <a href="https://kotobank.jp/word/${encodeURIComponent(query)}" target="_blank" rel="noopener">コトバンク</a>
+      <a href="https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(query)}" target="_blank" rel="noopener">OJAD 音调</a>
+    </div>
+    <div class="popup-ai hidden"></div>
+  `;
+
+  popup.querySelector('.popup-close').onclick = hidePopup;
+  popup.querySelector('[data-act="speak"]').onclick = () => speakWord(tok.basic || tok.surface);
+  popup.querySelector('[data-act="ai"]').onclick = e => runAI(tokIdx, e.currentTarget);
+  popup.querySelector('[data-act="add"]').onclick = () => addToVocab(tokIdx);
+
+  popup.classList.remove('hidden');
+  positionPopup(x, y);
+}
+
+function hidePopup() {
+  $('#popup').classList.add('hidden');
+  state.currentPopupToken = null;
+}
+
+/* =========================================================
+   AI 讲解（OpenAI 兼容接口）
+   ========================================================= */
+function renderMarkdown(text) {
+  let html = escapeHtml(text);
+  html = html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+  html = html.replace(/^[\-\*]\s+/gm, '• ');
+  html = html.replace(/\n/g, '<br>');
+  return html;
+}
+
+async function runAI(tokIdx, btn) {
+  const tok = state.allTokens[tokIdx];
+  if (!tok) return;
+  const popup = $('#popup');
+  const box = popup.querySelector('.popup-ai');
+
+  // 缓存命中
+  const vocab = getVocab();
+  const cached = vocab.find(v =>
+    v.basic === tok.basic && v.reading === tok.reading && v.explanation
+  );
+  if (cached) {
+    box.innerHTML = renderMarkdown(cached.explanation);
+    box.classList.remove('hidden');
+    positionPopup(state.lastClick.x, state.lastClick.y);
+    return;
+  }
+
+  if (!settings.apiKey) {
+    box.innerHTML = '<div class="ai-tip">请先在「⚙ 设置」里填写 API Key（OpenAI 兼容接口）。</div>';
+    box.classList.remove('hidden');
+    positionPopup(state.lastClick.x, state.lastClick.y);
+    return;
+  }
+
+  const originalText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '⏳ 生成中...';
+  box.innerHTML = '<div class="ai-tip">正在生成讲解...</div>';
+  box.classList.remove('hidden');
+  positionPopup(state.lastClick.x, state.lastClick.y);
+
+  const sentText = state.sentences[tok.sentIdx]?.text || '';
+  const prompt = `你是日语老师。请用简体中文简洁讲解下面的日语词在给定句子中的用法。
+
+词：${tok.surface}
+读音：${tok.reading || '（无）'}
+词性：${tok.pos}${tok.posDetail ? ' / ' + tok.posDetail : ''}
+词典形：${tok.basic}
+活用类型：${tok.conjType || '无'}
+活用形：${tok.conjForm || '无'}
+原句：${sentText}
+
+请分点输出（总字数 200 字以内）：
+1. 中文释义
+2. 如果这是动词/形容词的活用形，说明它由词典形如何变化而来（例如：五段动词「書く」的连用形「書き」）
+3. 如果是敬语（尊敬语/谦让语/郑重语），说明类型和用法
+4. 词根、常见搭配或记忆技巧`;
+
+  try {
+    const resp = await fetch(settings.apiEndpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + settings.apiKey
+      },
+      body: JSON.stringify({
+        model: settings.apiModel,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.6
+      })
+    });
+
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error('HTTP ' + resp.status + '：' + txt.slice(0, 200));
+    }
+
+    const data = await resp.json();
+    const content =
+      data?.choices?.[0]?.message?.content ||
+      data?.content?.[0]?.text ||
+      '（接口返回为空）';
+
+    box.innerHTML = renderMarkdown(content);
+
+    // 缓存到生词本（若存在）
+    const v = getVocab();
+    const item = v.find(x => x.basic === tok.basic && x.reading === tok.reading);
+    if (item) {
+      item.explanation = content;
+      saveVocab(v);
+    }
+  } catch (e) {
+    box.innerHTML = '<div class="ai-tip error">调用失败：' + escapeHtml(e.message) + '</div>';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalText;
+    positionPopup(state.lastClick.x, state.lastClick.y);
+  }
+}
+
+/* =========================================================
+   生词本操作
+   ========================================================= */
+function addToVocab(tokIdx) {
+  const tok = state.allTokens[tokIdx];
+  if (!tok) return;
+
+  const vocab = getVocab();
+  const exists = vocab.find(x => x.basic === tok.basic && x.reading === tok.reading);
+  if (exists) {
+    toast('该词已在生词本中');
+    return;
+  }
+
+  const sentText = state.sentences[tok.sentIdx]?.text || '';
+  vocab.push({
+    id: Date.now() + Math.random(),
+    surface: tok.surface,
+    reading: tok.reading,
+    pos: tok.pos,
+    posDetail: tok.posDetail,
+    basic: tok.basic,
+    conjType: tok.conjType,
+    conjForm: tok.conjForm,
+    sentence: sentText,
+    addedAt: Date.now(),
+    reviewCount: 0,
+    lastReview: 0,
+    interval: 0,
+    nextReview: Date.now()
+  });
+  saveVocab(vocab);
+  toast('已加入生词本');
+}
+
+function reviewWord(id, grade) {
+  const vocab = getVocab();
+  const item = vocab.find(v => v.id === id);
+  if (!item) return;
+
+  let interval = Number(item.interval) || 0;
+  if (grade === 'forget') interval = 1;
+  else if (grade === 'fuzzy') interval = Math.max(1, Math.round(interval * 1.7));
+  else interval = Math.max(2, Math.round(interval * 2.5));
+
+  item.interval = interval;
+  item.reviewCount = (item.reviewCount || 0) + 1;
+  item.lastReview = Date.now();
+  item.nextReview = Date.now() + interval * 86400000;
+
+  saveVocab(vocab);
+  toast('已记录，下次复习：' + interval + ' 天后');
+  openVocabModal();
+}
+
+/* =========================================================
+   模态框通用
+   ========================================================= */
+function openModal(html) {
+  $('#modalBox').innerHTML = html;
+  $('#modal').classList.remove('hidden');
+}
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  $('#modalBox').innerHTML = '';
+}
+$('#modal').addEventListener('click', e => {
+  if (e.target.id === 'modal') closeModal();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    closeModal();
+    hidePopup();
+  }
+});
+
+/* =========================================================
+   载入文本面板
+   ========================================================= */
+const SAMPLE_TEXT = `吾輩は猫である。名前はまだ無い。
+どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。
+吾輩はここで始めて人間というものを見た。しかもあとで聞くとそれは書生という人間中で一番獰悪な種族であったそうだ。
+この書生というのは時々我々を捕えて煮て食うという話である。しかしその当時は何という考もなかったから別段恐しいとも思わなかった。ただ彼の掌に載せられてスーと持ち上げられた時何だかフワフワした感じがあったばかりである。
+掌の上で少し落ちついて書生の顔を見たのがいわゆる人間というものの見始であろう。この時妙なものだと思った感じが今でも残っている。第一毛をもって装飾されべきはずの顔がつるつるしてまるで薬缶だ。その後猫にもだいぶ逢ったがこんな片輪には一度も出会わした事がない。のみならず顔の真中があまりに突起している。そうしてその穴の中から時々ぷうぷうと煙を吹く。どうも咽せぽくて実に弱った。これが人間の飲む煙草というものである事はようやくこの頃知った。`;
+
+function openLoadModal() {
+  openModal(`
+    <div class="modal-head">
+      <h2>载入文本</h2>
+      <button class="close-btn" data-close>✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="tabs">
+        <button class="tab active" data-tab="paste">粘贴文本 / HTML</button>
+        <button class="tab" data-tab="url">网页 URL</button>
+      </div>
+
+      <div class="tab-panel" data-panel="paste">
+        <p class="hint">粘贴日语正文，或粘贴网页 HTML 源码后点「解析并阅读」自动抽取正文。</p>
+        <textarea id="pasteArea" rows="10" placeholder="在此粘贴日语文本或网页 HTML 源码..."></textarea>
+        <div class="row-btns">
+          <button id="btnParsePaste" class="primary">解析并阅读</button>
+          <button id="btnSample">载入示例</button>
+        </div>
+      </div>
+
+      <div class="tab-panel hidden" data-panel="url">
+        <p class="hint">浏览器有跨域限制，多数网站无法直接抓取。若失败，请改用「粘贴文本 / HTML」方式。允许跨域的站点或本地文件可以正常抓取。</p>
+        <input id="urlInput" type="url" placeholder="https://example.com/article" style="width:100%" />
+        <div class="row-btns">
+          <button id="btnLoadUrl" class="primary">抓取并阅读</button>
+        </div>
+      </div>
+    </div>
+  `);
+
+  // 绑定
+  $$('#modalBox .tab').forEach(tab => {
+    tab.onclick = () => {
+      $$('#modalBox .tab').forEach(t => t.classList.toggle('active', t === tab));
+      $$('#modalBox .tab-panel').forEach(p => {
+        p.classList.toggle('hidden', p.dataset.panel !== tab.dataset.tab);
+      });
+    };
+  });
+
+  $('#modalBox [data-close]').onclick = closeModal;
+
+  $('#btnSample').onclick = () => {
+    $('#pasteArea').value = SAMPLE_TEXT;
+  };
+
+  $('#btnParsePaste').onclick = async () => {
+    const raw = $('#pasteArea').value.trim();
+    if (!raw) { toast('请先粘贴文本'); return; }
+    closeModal();
+    await loadFromRaw(raw);
+  };
+
+  $('#btnLoadUrl').onclick = async () => {
+    const url = $('#urlInput').value.trim();
+    if (!url) { toast('请输入 URL'); return; }
+    closeModal();
+    await loadFromUrl(url);
+  };
+}
+
+async function loadFromRaw(raw) {
+  // 判断是否为 HTML
+  const isHtml = /<html[\s>]|<body[\s>]|<div[\s>]|<p[\s>]/i.test(raw);
+  if (isHtml) {
+    try { await loadReadability(); } catch { /* 降级 */ }
+    const { text } = extractArticle(raw);
+    renderArticle(text);
+  } else {
+    renderArticle(raw);
+  }
+}
+
+async function loadFromUrl(url) {
+  try {
+    const resp = await fetch(url, { mode: 'cors' });
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const html = await resp.text();
+    try { await loadReadability(); } catch { /* 降级 */ }
+    const { title, text } = extractArticle(html);
+    if (!text || !text.trim()) throw new Error('未能抽取到正文');
+    renderArticle(text);
+    if (title) toast('已载入：' + title);
+  } catch (e) {
+    toast('抓取失败：浏览器跨域限制。请改用「粘贴文本 / HTML」。', 3500);
+    console.warn(e);
+  }
+}
+
+/* =========================================================
+   设置面板
+   ========================================================= */
+function openSettingsModal() {
+  const s = settings;
+  openModal(`
+    <div class="modal-head">
+      <h2>设置</h2>
+      <button class="close-btn" data-close>✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="section-title">阅读外观</div>
+
+      <div class="setting-row">
+        <label>字体大小</label>
+        <input type="range" id="setFontSize" min="14" max="30" step="1" value="${s.fontSize}">
+        <span class="val" id="valFontSize">${s.fontSize}px</span>
+      </div>
+
+      <div class="setting-row">
+        <label>行距</label>
+        <input type="range" id="setLineHeight" min="1.2" max="2.8" step="0.1" value="${s.lineHeight}">
+        <span class="val" id="valLineHeight">${s.lineHeight}</span>
+      </div>
+
+      <div class="setting-row">
+        <label>字体</label>
+        <div class="seg" id="segFont">
+          <button data-v="sans">黑体</button>
+          <button data-v="serif">明朝</button>
+          <button data-v="rounded">圆体</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <label>主题</label>
+        <div class="seg" id="segTheme">
+          <button data-v="paper">纸黄</button>
+          <button data-v="white">纯白</button>
+          <button data-v="green">护眼</button>
+          <button data-v="dark">暗色</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <label>文字方向</label>
+        <div class="seg" id="segDirection">
+          <button data-v="h">横排</button>
+          <button data-v="v">纵排</button>
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <label>振假名</label>
+        <div class="switch">
+          <input type="checkbox" id="setRuby" ${s.ruby ? 'checked' : ''}>
+          <span>在汉字上方显示读音</span>
+        </div>
+      </div>
+
+      <div class="section-title">朗读</div>
+
+      <div class="setting-row">
+        <label>语速</label>
+        <input type="range" id="setRate" min="0.5" max="2" step="0.05" value="${s.rate}">
+        <span class="val" id="valRate">${s.rate}×</span>
+      </div>
+
+      <div class="setting-row">
+        <label>音调</label>
+        <input type="range" id="setPitch" min="0.5" max="2" step="0.05" value="${s.pitch}">
+        <span class="val" id="valPitch">${s.pitch}</span>
+      </div>
+
+      <div class="section-title">AI 讲解（OpenAI 兼容接口）</div>
+
+      <div class="setting-row">
+        <label>接口地址</label>
+        <input type="text" id="setEndpoint" value="${escapeHtml(s.apiEndpoint)}"
+               placeholder="https://api.openai.com/v1/chat/completions">
+      </div>
+
+      <div class="setting-row">
+        <label>API Key</label>
+        <input type="password" id="setApiKey" value="${escapeHtml(s.apiKey)}"
+               placeholder="sk-...（仅保存在本机浏览器）">
+      </div>
+
+      <div class="setting-row">
+        <label>模型</label>
+        <input type="text" id="setModel" value="${escapeHtml(s.apiModel)}"
+               placeholder="gpt-4o-mini">
+      </div>
+
+      <p class="hint" style="margin-top:10px">
+        也可填写自建/代理的 OpenAI 兼容地址。API Key 仅存于 localStorage，不会上传到任何第三方。
+      </p>
+
+      <div class="row-btns" style="margin-top:18px">
+        <button id="btnSaveSettings" class="primary">保存设置</button>
+        <button id="btnResetSettings">恢复默认</button>
+      </div>
+    </div>
+  `);
+
+  $('#modalBox [data-close]').onclick = closeModal;
+
+  // 实时预览
+  $('#setFontSize').oninput = e => {
+    $('#valFontSize').textContent = e.target.value + 'px';
+    settings.fontSize = Number(e.target.value);
+    applySettings();
+  };
+  $('#setLineHeight').oninput = e => {
+    $('#valLineHeight').textContent = e.target.value;
+    settings.lineHeight = Number(e.target.value);
+    applySettings();
+  };
+  $('#setRuby').onchange = e => {
+    settings.ruby = e.target.checked;
+    applySettings();
+  };
+
+  // 分段选择
+  function bindSeg(sel, current, onChange) {
+    $$(sel + ' button').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.v === current);
+      btn.onclick = () => {
+        $$(sel + ' button').forEach(b => b.classList.toggle('active', b === btn));
+        onChange(btn.dataset.v);
+        applySettings();
+      };
+    });
+  }
+
+  bindSeg('#segFont', s.fontFamily, v => { settings.fontFamily = v; });
+  bindSeg('#segTheme', s.theme, v => { settings.theme = v; });
+  bindSeg('#segDirection', s.vertical ? 'v' : 'h', v => { settings.vertical = v === 'v'; });
+
+  $('#setRate').oninput = e => {
+    $('#valRate').textContent = e.target.value + '×';
+  };
+  $('#setPitch').oninput = e => {
+    $('#valPitch').textContent = e.target.value;
+  };
+
+  $('#btnSaveSettings').onclick = () => {
+    settings.rate = Number($('#setRate').value);
+    settings.pitch = Number($('#setPitch').value);
+    settings.apiEndpoint = $('#setEndpoint').value.trim() || DEFAULT_SETTINGS.apiEndpoint;
+    settings.apiKey = $('#setApiKey').value.trim();
+    settings.apiModel = $('#setModel').value.trim() || DEFAULT_SETTINGS.apiModel;
+    saveSettings();
+    applySettings();
+    closeModal();
+    toast('设置已保存');
+  };
+
+  $('#btnResetSettings').onclick = () => {
+    if (!confirm('确定恢复默认设置吗？')) return;
+    settings = { ...DEFAULT_SETTINGS };
+    saveSettings();
+    applySettings();
+    closeModal();
+    toast('已恢复默认设置');
+  };
+}
+
+/* =========================================================
+   生词本面板
+   ========================================================= */
+function vocabCardHtml(v) {
+  const dueText = v.nextReview
+    ? '下次复习 ' + new Date(v.nextReview).toLocaleDateString('zh-CN')
+    : '';
+  return `
+    <div class="vocab-card" data-id="${v.id}">
+      <div class="vc-head">
+        <div>
+          <span class="vc-word">${escapeHtml(v.surface)}</span>
+          ${v.reading ? `<span class="vc-reading">${escapeHtml(v.reading)}</span>` : ''}
+        </div>
+        <div class="vc-actions">
+          <button data-act="speak" title="发音">🔊</button>
+          <button data-act="del" title="删除">🗑</button>
+        </div>
+      </div>
+      <div class="vc-meta">
+        ${v.pos ? `<span class="tag">${escapeHtml(v.pos)}</span>` : ''}
+        ${v.conjType ? `<span class="tag">${escapeHtml(v.conjType)}</span>` : ''}
+        ${v.basic && v.basic !== v.surface
+          ? `<span class="tag">词典形：${escapeHtml(v.basic)}</span>` : ''}
+      </div>
+      ${v.sentence ? `<div class="vc-sentence">${escapeHtml(v.sentence)}</div>` : ''}
+      ${v.explanation
+        ? `<details class="vc-exp"><summary>AI 讲解</summary><div>${renderMarkdown(v.explanation)}</div></details>`
+        : ''}
+      <div class="vc-review">
+        <button data-act="forget">忘记</button>
+        <button data-act="fuzzy">模糊</button>
+        <button data-act="know">记住</button>
+        <span class="vc-due">${dueText}</span>
+      </div>
+    </div>
+  `;
+}
+
+function openVocabModal() {
+  const vocab = getVocab().slice().sort((a, b) => (a.nextReview || 0) - (b.nextReview || 0));
+  const now = Date.now();
+  const due = vocab.filter(v => (v.nextReview || 0) <= now).length;
+
+  openModal(`
+    <div class="modal-head">
+      <h2>生词本<span class="count">${vocab.length} 个</span></h2>
+      <button class="close-btn" data-close>✕</button>
+    </div>
+    <div class="modal-body">
+      ${vocab.length
+        ? `<p class="hint">待复习：${due} 个 · 点击「忘记 / 模糊 / 记住」更新复习间隔</p>`
+        : `<p class="hint">还没有生词。阅读时点击词语，在小窗里点「⭐ 加入生词本」即可。</p>`}
+      <div class="vocab-list">
+        ${vocab.map(vocabCardHtml).join('')}
+      </div>
+    </div>
+  `);
+
+  $('#modalBox [data-close]').onclick = closeModal;
+
+  $$('#modalBox .vocab-card').forEach(card => {
+    const id = Number(card.dataset.id);
+
+    card.querySelector('[data-act="speak"]').onclick = e => {
+      e.stopPropagation();
+      const v = getVocab().find(x => x.id === id);
+      if (v) speakWord(v.basic || v.surface);
+    };
+
+    card.querySelector('[data-act="del"]').onclick = e => {
+      e.stopPropagation();
+      if (!confirm('删除这个生词？')) return;
+      const v = getVocab().filter(x => x.id !== id);
+      saveVocab(v);
+      openVocabModal();
+    };
+
+    ['forget', 'fuzzy', 'know'].forEach(grade => {
+      const btn = card.querySelector(`[data-act="${grade}"]`);
+      if (btn) btn.onclick = e => { e.stopPropagation(); reviewWord(id, grade); };
+    });
+  });
+}
+
+/* =========================================================
+   事件绑定
+   ========================================================= */
+function bindGlobalEvents() {
+  $('#btnLoad').onclick = openLoadModal;
+  $('#btnSettings').onclick = openSettingsModal;
+  $('#btnVocab').onclick = openVocabModal;
+  $('#btnSpeak').onclick = startSpeak;
+  $('#btnStop').onclick = stopSpeak;
+
+  const emptyBtn = $('#btnSampleEmpty');
+  if (emptyBtn) {
+    emptyBtn.onclick = () => renderArticle(SAMPLE_TEXT);
+  }
+
+  // 阅读区点击
+  $('#readerContent').addEventListener('click', e => {
+    const tokEl = e.target.closest('.tok');
+    if (!tokEl) return;
+    const idx = parseInt(tokEl.dataset.i, 10);
+    if (Number.isNaN(idx)) return;
+    showPopup(idx, e.clientX, e.clientY);
+  });
+
+  // 点击小窗外关闭
+  document.addEventListener('mousedown', e => {
+    const popup = $('#popup');
+    if (popup.classList.contains('hidden')) return;
+    if (popup.contains(e.target)) return;
+    if (e.target.closest && e.target.closest('.tok')) return;
+    hidePopup();
+  });
+
+  // 窗口变化时重定位小窗
+  window.addEventListener('resize', () => {
+    if (!$('#popup').classList.contains('hidden')) {
+      positionPopup(state.lastClick.x, state.lastClick.y);
+    }
+  });
+
+  // 快捷键：空格播放/暂停
+  document.addEventListener('keydown', e => {
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.code === 'Space' && !$('#modal').classList.contains('hidden') === false) {
+      e.preventDefault();
+      if (state.speaking) stopSpeak();
+      else startSpeak();
+    }
+  });
+}
+
+/* =========================================================
+   启动
+   ========================================================= */
+(async function boot() {
+  applySettings();
+  updateVocabCount();
+  bindGlobalEvents();
+
+  try {
+    await initTokenizer();
+  } catch (e) {
+    console.error('分词器加载失败', e);
+    const statusEl = $('#status');
+    if (statusEl) statusEl.textContent = '分词器加载失败';
+    toast('分词器加载失败，请检查网络后刷新页面', 4000);
+  }
+
+  // 预加载 Readability（失败不影响）
+  loadReadability().catch(() => {});
+})();
+</script>
+</body>
+</html>
