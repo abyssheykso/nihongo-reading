@@ -83,49 +83,38 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* ============ 音调可视化 ============ */
+/* ============ 音调图（SVG 版） ============ */
 .popup-pitch {
-  padding:10px 12px 8px;
+  padding:12px;
   background:var(--bg);
   border-radius:8px;
   margin-bottom:10px;
   border-left:3px solid #e53935;
 }
-.popup-pitch .pitch-label {
+.pitch-label {
   font-size:11px;
   color:var(--fg-dim);
   margin-bottom:6px;
   display:flex;
   align-items:center;
   gap:6px;
+  flex-wrap:wrap;
 }
-.popup-pitch .pitch-label b { color:#e53935; font-weight:700; }
-.pitch-visual {
-  font-size:0;
-  line-height:1;
-  display:inline-flex;
-  align-items:flex-end;
-}
-.pitch-visual .mora {
+.pitch-label b { color:#e53935; font-weight:700; font-size:13px; }
+.pitch-chart { text-align:center; }
+.pitch-kana { display:inline-flex; margin-bottom:-2px; }
+.pitch-kana .mora {
   display:inline-block;
+  width:32px;
+  text-align:center;
   font-size:18px;
   font-family:"Hiragino Sans","Noto Sans JP",sans-serif;
-  padding:6px 2px 6px;
-  border-top:2px solid transparent;
-  border-bottom:2px solid transparent;
-  min-width:1em;
-  text-align:center;
   color:var(--fg);
+  line-height:1.2;
 }
-.pitch-visual .mora.h { border-top-color:#e53935; }
-.pitch-visual .mora.l { border-bottom-color:#e53935; }
-/* 转折处的竖线：高→低 在 mora.h 右侧，低→高 在 mora.l 左侧 */
-.pitch-visual .mora.h.has-turn { border-right:2px solid #e53935; }
-.pitch-visual .mora.l.has-turn { border-left:2px solid #e53935; }
-.pitch-visual .mora.particle { color:var(--fg-dim); }
-.pitch-visual .mora.particle.h { border-top-color:#e53935; }
-.pitch-visual .mora.particle.l { border-bottom-color:#e53935; }
-.popup-pitch .pitch-note { font-size:11px; color:var(--fg-dim); margin-top:4px; }
+.pitch-kana .mora.accent-drop { font-weight:700; }
+.pitch-note { font-size:11px; color:var(--fg-dim); margin-top:4px; text-align:center; }
+.pitch-chart svg { display:block; margin:0 auto; }
 
 .popup-actions { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
 .popup-actions button { flex:1 1 auto; font-size:13px; padding:6px 8px; }
@@ -139,12 +128,9 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-ai .ai-loading { color:var(--fg-dim); font-style:italic; }
 .popup-ai .ai-error { color:#d9534f; }
 .popup-ai b { color:var(--accent); font-weight:700; }
-.popup-ai code { background:var(--bg-elev); padding:1px 4px; border-radius:3px; font-family:ui-monospace,Menlo,monospace; font-size:12px; }
-.popup-ai .ai-section { margin-bottom:10px; }
-.popup-ai .ai-section:last-child { margin-bottom:0; }
 
 .modal { position:fixed; inset:0; z-index:2000; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:20px; }
-.modal-box { width:100%; max-width:560px; max-height:88vh; overflow-y:auto; background:var(--bg-elev); border-radius:16px; box-shadow:var(--shadow); animation:popIn .16s ease-out; }
+.modal-box { width:100%; max-width:600px; max-height:88vh; overflow-y:auto; background:var(--bg-elev); border-radius:16px; box-shadow:var(--shadow); animation:popIn .16s ease-out; }
 .modal-head { display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--border); position:sticky; top:0; background:var(--bg-elev); z-index:1; }
 .modal-head h2 { margin:0; font-size:17px; }
 .close-btn { border:none; background:transparent; font-size:18px; color:var(--fg-dim); padding:2px 8px; cursor:pointer; }
@@ -162,6 +148,11 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .file-drop .file-hint { font-size:12px; color:var(--fg-dim); line-height:1.7; }
 .file-info { margin-top:12px; padding:8px 12px; background:var(--bg); border-radius:8px; font-size:13px; line-height:1.7; }
 .file-info b { color:var(--fg); }
+
+/* 音调演示 */
+.demo-item { padding:14px; border:1px solid var(--border); border-radius:10px; margin-bottom:12px; background:var(--bg); }
+.demo-item .demo-title { font-size:13px; color:var(--fg-dim); margin-bottom:8px; }
+.demo-item .demo-title b { color:var(--fg); font-size:15px; }
 
 .setting-row { display:flex; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
 .setting-row label { flex:0 0 90px; font-size:13px; color:var(--fg-dim); }
@@ -247,7 +238,6 @@ const isKanaOnly = s => /^[\u3040-\u309F\u30A0-\u30FFー]+$/.test(s);
 function toast(msg, ms=2200) { const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden'); clearTimeout(t._timer); t._timer=setTimeout(()=>t.classList.add('hidden'),ms); }
 function setStatus(msg){ const el=$('#status'); if(el) el.textContent=msg||''; }
 function fmtMB(bytes){ return (bytes/1048576).toFixed(1)+' MB'; }
-
 function renderMarkdown(text){
   let html = escapeHtml(String(text||''));
   html = html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -310,6 +300,34 @@ function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,
 const OJAD_CACHE_KEY = 'jp_reader_ojad_cache_v1';
 function getOjadCache(){ try{ return JSON.parse(localStorage.getItem(OJAD_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveOjadCache(c){ try{ localStorage.setItem(OJAD_CACHE_KEY, JSON.stringify(c)); }catch{} }
+
+/* ================= 内置音调表（OJAD 失败时的兜底） ================= */
+const BUILTIN_PITCH = {
+  // 同音异调经典组（教学常用）
+  '箸':1, '橋':2, '端':0,
+  '雨':1, '飴':0,
+  '花':2, '鼻':0,
+  '紙':2, '神':1, '髪':1,
+  '桃':0, '腿':1, '股':2,
+  '鮭':1, '酒':0, '坂':0,
+  '秋':1, '飽き':0,
+  // 示例文本中的词
+  '猫':1, '名前':0, '人間':0, '見当':0, '吾輩':1,
+  '記憶':1, '書生':1, '種族':1, '掌':1, '薬缶':0,
+  '煙草':2, '弱る':2, '知る':0, '見る':1, '食べる':2,
+  '書く':1, '読む':1, '話す':2, '聞く':0, '行く':0, '来る':1,
+  'する':0, 'ある':1, 'いる':0, 'なる':1, 'できる':2,
+  // 高频词
+  'これ':0, 'それ':0, 'あれ':0, 'どれ':1,
+  'ここ':0, 'そこ':0, 'あそこ':0, 'どこ':1,
+  'わたし':0, 'あなた':2, '彼':1, '彼女':1,
+  '日本':2, '日本語':0, '学校':0, '先生':3, '学生':0,
+  '今日':1, '明日':2, '昨日':1, '毎日':1, '時間':1,
+  '水':0, '火':1, '土':1, '金':1, '木':0,
+  '大きい':3, '小さい':3, '高い':2, '安い':2,
+  '新しい':4, '古い':2, '良い':1, '悪い':3,
+  '美しい':4, '楽しい':3, '嬉しい':3, '悲しい':3,
+};
 
 /* ================= 状态 ================= */
 const state = { tokenizer:null, tokenizerPromise:null, db:null, zhGloss:null, dictReady:false, dictPromise:null, dictFailed:false, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0}, diagAbort:null };
@@ -699,8 +717,7 @@ async function fetchDefinition(word, surface){
   throw new Error('本地词典和在线兜底均未找到释义');
 }
 
-/* ================= OJAD 音调查询 ================= */
-/** 拆分 mora（拗音与小写假名与前一拍合并） */
+/* ================= 音调：查询 + 渲染 ================= */
 function splitMora(kana){
   const small = 'ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ';
   const moras = [];
@@ -713,62 +730,51 @@ function splitMora(kana){
   }
   return moras;
 }
-
-/** 把音调数字（0/1/N）转成 H/L 数组 */
 function pitchToHL(pitchType, moraCount){
   const n = parseInt(String(pitchType).replace(/[^\d]/g,''), 10);
   if (isNaN(n) || !moraCount) return null;
   const hl = [];
   if (n === 0){
-    // 平板：首拍低，其余高
     hl.push('l');
     for (let i=1; i<moraCount; i++) hl.push('h');
   } else if (n === 1){
-    // 头高：首拍高，其余低
     hl.push('h');
     for (let i=1; i<moraCount; i++) hl.push('l');
   } else {
-    // N型：首拍低，第2到第N拍高，N+1起低
     hl.push('l');
     for (let i=1; i<moraCount; i++) hl.push(i < n ? 'h' : 'l');
   }
   return hl;
 }
-
-/** 从 OJAD 搜索页 HTML 中提取音调数字 */
 function parseOjadPitch(html){
   if (!html) return null;
-  // OJAD 页面里音调通常用圈数字标记，如 ① ② ③ … ⓪ ⑩
   const circleMap = { '⓪':0, '①':1, '②':2, '③':3, '④':4, '⑤':5, '⑥':6, '⑦':7, '⑧':8, '⑨':9, '⑩':10 };
-  // 优先在 accent 相关容器里找
-  const accentMatch = html.match(/class="[^"]*accent[^"]*"[^>]*>([^<]{1,40})</i);
-  if (accentMatch){
-    const m = accentMatch[1].match(/[⓪①②③④⑤⑥⑦⑧⑨⑩]/);
-    if (m) return circleMap[m[0]];
-  }
-  // 兜底：全文找第一个圈数字（可能是词条音调）
   const m = html.match(/[⓪①②③④⑤⑥⑦⑧⑨⑩]/);
   if (m) return circleMap[m[0]];
-  // 也可能用 [1] 这种形式
   const bracket = html.match(/\[(\d{1,2})\]/);
   if (bracket) return parseInt(bracket[1], 10);
   return null;
 }
-
 async function fetchOjadPitch(word){
   const key = String(word||'').trim();
   if (!key) return null;
 
-  // 命中缓存
-  const cache = getOjadCache();
-  if (Object.prototype.hasOwnProperty.call(cache, key)){
-    return cache[key];  // 可能是数字，也可能是 null
+  // 1. 内置表优先（不依赖网络，稳定）
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_PITCH, key)){
+    return { pitch: BUILTIN_PITCH[key], source: '内置音调表' };
   }
 
+  // 2. localStorage 缓存
+  const cache = getOjadCache();
+  if (Object.prototype.hasOwnProperty.call(cache, key)){
+    const v = cache[key];
+    if (v === null) return null;  // 之前失败过，直接放弃（避免反复请求）
+    return { pitch: v, source: 'OJAD（缓存）' };
+  }
+
+  // 3. 请求 OJAD（带 8 秒超时，失败则缓存 null）
   const target = `https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(key)}`;
   const proxyUrl = PROXY + encodeURIComponent(target);
-
-  // 8 秒超时
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 8000);
   try{
@@ -779,9 +785,10 @@ async function fetchOjadPitch(word){
     const pitch = parseOjadPitch(html);
     cache[key] = pitch;
     saveOjadCache(cache);
-    return pitch;
+    if (pitch === null) return null;
+    return { pitch, source: 'OJAD' };
   }catch(e){
-    console.warn('[OJAD] 音调查询失败（静默降级）', e);
+    console.warn('[OJAD] 查询失败（已缓存为 null，不会反复请求）', e);
     cache[key] = null;
     saveOjadCache(cache);
     return null;
@@ -790,21 +797,87 @@ async function fetchOjadPitch(word){
   }
 }
 
-/** 生成音调可视化 HTML */
-function renderPitchVisual(moras, hlSequence){
-  if (!moras || !hlSequence || moras.length !== hlSequence.length) return '';
-  let html = '<span class="pitch-visual">';
-  for (let i=0; i<moras.length; i++){
-    const cls = hlSequence[i] === 'h' ? 'h' : 'l';
-    // 转折标记：当前拍与下一拍高低不同时，在当前拍上加转折边框
-    let turnCls = '';
-    if (i < moras.length - 1 && hlSequence[i] !== hlSequence[i+1]){
-      turnCls = ' has-turn';
-    }
-    html += `<span class="mora ${cls}${turnCls}">${escapeHtml(moras[i])}</span>`;
-  }
-  html += '</span>';
-  return html;
+/** SVG 音调图：假名在上方，下方画折线，高音点在高位，低音点在低位 */
+function renderPitchChart(moras, hlSequence, pitchType){
+  const W = 32;   // 每个 mora 的宽度
+  const HIGH_Y = 8;
+  const LOW_Y = 28;
+  const H = 36;
+
+  const points = hlSequence.map((hl, i) => {
+    const x = i * W + W/2;
+    const y = hl === 'h' ? HIGH_Y : LOW_Y;
+    return `${x},${y}`;
+  }).join(' ');
+
+  const dots = hlSequence.map((hl, i) => {
+    const cx = i * W + W/2;
+    const cy = hl === 'h' ? HIGH_Y : LOW_Y;
+    return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#e53935"/>`;
+  }).join('');
+
+  // 音调核位置（下降点）：N型第 N 拍，1型第 1 拍，0型没有下降
+  let accentDropIdx = -1;
+  if (pitchType === 1) accentDropIdx = 0;
+  else if (pitchType > 1) accentDropIdx = pitchType - 1;
+
+  let kanaHtml = '';
+  moras.forEach((m, i) => {
+    const dropCls = (i === accentDropIdx) ? ' accent-drop' : '';
+    kanaHtml += `<span class="mora${dropCls}">${escapeHtml(m)}</span>`;
+  });
+
+  return `
+    <div class="pitch-chart">
+      <div class="pitch-kana">${kanaHtml}</div>
+      <svg width="${moras.length * W}" height="${H}" viewBox="0 0 ${moras.length * W} ${H}">
+        <polyline points="${points}" fill="none" stroke="#e53935" stroke-width="2.5"
+                  stroke-linejoin="round" stroke-linecap="round"/>
+        ${dots}
+      </svg>
+    </div>
+  `;
+}
+
+/** 把 pitch 数字转成显示用的圈数字和型名 */
+function pitchLabel(pitch){
+  if (pitch === 0) return { mark: '⓪', name: '平板型' };
+  if (pitch === 1) return { mark: '①', name: '头高型' };
+  const marks = ['②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
+  const mark = marks[pitch-2] || String(pitch);
+  if (pitch >= 2) return { mark, name: '中高型' };
+  return { mark: String(pitch), name: '?型' };
+}
+
+/** 尝试渲染音调图，失败静默跳过 */
+async function tryRenderPitch(tok, pitchEl){
+  if (!pitchEl) return;
+  const reading = tok.reading || '';
+  const query = tok.basic || tok.surface;
+  if (!reading || !query) return;
+
+  const moras = splitMora(reading);
+  if (!moras.length) return;
+
+  try{
+    const result = await fetchOjadPitch(query);
+    if (!result || result.pitch === null || result.pitch === undefined) return;
+
+    const hl = pitchToHL(result.pitch, moras.length);
+    if (!hl) return;
+
+    const { mark, name } = pitchLabel(result.pitch);
+    pitchEl.innerHTML = `
+      <div class="pitch-label">
+        <b>${mark} ${name}</b>
+        <span style="margin-left:auto;font-size:10px;opacity:.7">${escapeHtml(result.source)}</span>
+      </div>
+      ${renderPitchChart(moras, hl, result.pitch)}
+      <div class="pitch-note">红线起伏＝音高变化；<b style="font-weight:700">粗体</b>字为音调核（此后下降）</div>
+    `;
+    pitchEl.classList.remove('hidden');
+    positionPopup(state.lastClick.x, state.lastClick.y);
+  }catch(e){ /* 静默 */ }
 }
 
 /* ================= AI 讲解 ================= */
@@ -839,13 +912,10 @@ async function runAiExplain(tok, onUpdate, opts={}){
   let existingDef = '';
   try{ const l = await fetchLocalDefinition(basic, surface); if(l?.text) existingDef = l.text; }catch(e){}
 
-  // 顺便把 OJAD 音调也告诉 AI，让它基于准确数据讲解
   let pitchInfo = '';
   try{
     const p = await fetchOjadPitch(basic);
-    if (p !== null && p !== undefined){
-      pitchInfo = String(p);
-    }
+    if (p && p.pitch !== null && p.pitch !== undefined) pitchInfo = String(p.pitch);
   }catch(e){}
 
   const prompt = `你是一位资深日语教练，正在帮助一位中级学习者（JLPT N3 水平）深入掌握一个单词。请用**简体中文**，针对下面这个词在给定句子中的用法，给出**结构化、有深度**的讲解，**总字数 450–550 字**。
@@ -1069,29 +1139,6 @@ function attachAiHandler({ tok, aiEl, aiBtn }){
     await runAiExplain(tok, render);
   };
 }
-/** 尝试渲染音调图；音调数据缺失或读音缺失时静默跳过 */
-async function tryRenderPitch(tok, pitchEl){
-  if (!pitchEl) return;
-  const reading = tok.reading || '';
-  const query = tok.basic || tok.surface;
-  if (!reading || !query) return;
-  const moras = splitMora(reading);
-  if (!moras.length) return;
-  try{
-    const pitch = await fetchOjadPitch(query);
-    if (pitch === null || pitch === undefined) return;
-    const hl = pitchToHL(pitch, moras.length);
-    if (!hl) return;
-    const typeLabel = pitch === 0 ? '平板型' : (pitch === 1 ? '头高型' : `${pitch}型`);
-    pitchEl.innerHTML = `
-      <div class="pitch-label">音调：<b>${pitch === 0 ? '⓪' : '①②③④⑤⑥⑦⑧⑨⑩'[pitch-1] || pitch}</b> ${typeLabel}（OJAD）</div>
-      ${renderPitchVisual(moras, hl)}
-      <div class="pitch-note">上边框＝高音，下边框＝低音</div>
-    `;
-    pitchEl.classList.remove('hidden');
-    positionPopup(state.lastClick.x, state.lastClick.y);
-  }catch(e){ /* 静默 */ }
-}
 function showPopup(tokIdx,x,y){
   const tok=state.allTokens[tokIdx]; if(!tok)return;
   state.lastClick={x,y};
@@ -1109,7 +1156,6 @@ function showPopup(tokIdx,x,y){
   popup.classList.remove('hidden');
   positionPopup(x,y);
 
-  // 音调图（异步，不阻塞释义）
   tryRenderPitch(tok, popup.querySelector('#popupPitch'));
 
   const defEl = popup.querySelector('#popupDef');
@@ -1149,6 +1195,50 @@ function showPopupByText(rawText, x, y){
     .catch(err=>{ defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span><div class="src">可点下方链接或「AI 讲解」</div>`; });
 }
 function hidePopup(){ $('#popup').classList.add('hidden'); }
+
+/* ================= 音调演示 ================= */
+function openPitchDemo(){
+  const groups = [
+    { word: '箸', reading: 'はし', pitch: 1, meaning: '筷子' },
+    { word: '橋', reading: 'はし', pitch: 2, meaning: '桥' },
+    { word: '端', reading: 'はし', pitch: 0, meaning: '边缘' },
+    { word: '雨', reading: 'あめ', pitch: 1, meaning: '雨' },
+    { word: '飴', reading: 'あめ', pitch: 0, meaning: '糖果' },
+    { word: '花', reading: 'はな', pitch: 2, meaning: '花' },
+    { word: '鼻', reading: 'はな', pitch: 0, meaning: '鼻子' },
+    { word: '猫', reading: 'ねこ', pitch: 1, meaning: '猫' },
+    { word: '名前', reading: 'なまえ', pitch: 0, meaning: '名字' },
+  ];
+  const html = groups.map(g => {
+    const moras = splitMora(g.reading);
+    const hl = pitchToHL(g.pitch, moras.length);
+    const { mark, name } = pitchLabel(g.pitch);
+    return `
+      <div class="demo-item">
+        <div class="demo-title">
+          <b>${escapeHtml(g.word)}</b>（${escapeHtml(g.reading)}） · 意思：${escapeHtml(g.meaning)}
+          <span style="margin-left:8px;color:#e53935;font-weight:600">${mark} ${name}</span>
+        </div>
+        ${renderPitchChart(moras, hl, g.pitch)}
+      </div>
+    `;
+  }).join('');
+
+  openModal(`
+    <div class="modal-head"><h2>音调图演示</h2><button class="close-btn" data-close>✕</button></div>
+    <div class="modal-body">
+      <p class="hint" style="margin-bottom:16px">
+        红色折线表示音高变化：<b>线在上方＝高音，线在下方＝低音</b>。
+        同一个假名读音，音调不同意思就完全不同。粗体假名是音调核，此后音高下降。
+      </p>
+      ${html}
+      <p class="hint" style="margin-top:16px;text-align:center">
+        以上数据来自内置音调表。实际查词时优先用内置表，其次查 OJAD。
+      </p>
+    </div>
+  `);
+  $('#modalBox [data-close]').onclick=closeModal;
+}
 
 /* ================= 生词本 ================= */
 function addToVocab(tokIdx){
@@ -1313,11 +1403,14 @@ function openSettingsModal(){
         · 讲解结果按词 + 句子缓存，同一句重复点击不会再次调用。
       </p>
 
-      <div class="section-title">离线词典与音调</div>
+      <div class="section-title">音调与词典</div>
+      <div class="setting-row" style="gap:8px">
+        <button id="btnPitchDemo" style="flex:0 0 auto">音调演示</button>
+        <button id="btnOjadClear" style="flex:0 0 auto">清空音调缓存</button>
+      </div>
       <div class="setting-row" style="gap:8px">
         <button id="btnDictStatus" style="flex:0 0 auto">显示词典状态</button>
         <button id="btnDictReset" style="flex:0 0 auto">清空词典缓存</button>
-        <button id="btnOjadClear" style="flex:0 0 auto">清空音调缓存</button>
       </div>
 
       <div class="row-btns" style="margin-top:18px">
@@ -1398,6 +1491,9 @@ function openSettingsModal(){
     }
   };
 
+  $('#btnPitchDemo').onclick=()=>{ closeModal(); openPitchDemo(); };
+  $('#btnOjadClear').onclick=()=>{ localStorage.removeItem(OJAD_CACHE_KEY); toast('音调缓存已清空'); };
+
   $('#btnDictStatus').onclick=()=>{
     if(state.dictReady){ showDictBanner('success', '<b>离线词典已就绪</b>，' + (state.zhGloss?.size ? `中文补充 ${state.zhGloss.size} 词条` : '未加载中文补充')); }
     else if(state.dictFailed){ showDictBanner('error', '<b>离线词典加载失败</b>，点「诊断」查看详情。'); }
@@ -1408,10 +1504,6 @@ function openSettingsModal(){
   $('#btnDictReset').onclick=async()=>{
     if(!confirm('清空词典缓存并重新下载？'))return;
     closeModal(); await retryDict();
-  };
-  $('#btnOjadClear').onclick=()=>{
-    localStorage.removeItem(OJAD_CACHE_KEY);
-    toast('音调缓存已清空');
   };
 
   $('#btnSaveSettings').onclick=()=>{
@@ -1472,7 +1564,7 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-console.log('[日语阅读器] 已就绪。含离线词典、OJAD 音调、AI 六段式讲解。');
+console.log('[日语阅读器] 已就绪。含内置音调表、SVG 音调图、AI 六段式讲解。');
 </script>
 </body>
 </html>
