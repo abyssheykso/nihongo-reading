@@ -83,37 +83,37 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* ============ 音调图（SVG 版） ============ */
+/* ============ 音调图（缩小版） ============ */
 .popup-pitch {
-  padding:12px;
+  padding:8px 10px 6px;
   background:var(--bg);
   border-radius:8px;
-  margin-bottom:10px;
+  margin-bottom:8px;
   border-left:3px solid #e53935;
 }
 .pitch-label {
-  font-size:11px;
+  font-size:10px;
   color:var(--fg-dim);
-  margin-bottom:6px;
+  margin-bottom:2px;
   display:flex;
   align-items:center;
   gap:6px;
   flex-wrap:wrap;
 }
-.pitch-label b { color:#e53935; font-weight:700; font-size:13px; }
+.pitch-label b { color:#e53935; font-weight:700; font-size:12px; }
 .pitch-chart { text-align:center; }
-.pitch-kana { display:inline-flex; margin-bottom:-2px; }
+.pitch-kana { display:inline-flex; }
 .pitch-kana .mora {
   display:inline-block;
-  width:32px;
+  width:22px;
   text-align:center;
-  font-size:18px;
+  font-size:15px;
   font-family:"Hiragino Sans","Noto Sans JP",sans-serif;
   color:var(--fg);
-  line-height:1.2;
+  line-height:1.15;
 }
 .pitch-kana .mora.accent-drop { font-weight:700; }
-.pitch-note { font-size:11px; color:var(--fg-dim); margin-top:4px; text-align:center; }
+.pitch-note { font-size:10px; color:var(--fg-dim); margin-top:2px; text-align:center; }
 .pitch-chart svg { display:block; margin:0 auto; }
 
 .popup-actions { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
@@ -149,9 +149,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .file-info { margin-top:12px; padding:8px 12px; background:var(--bg); border-radius:8px; font-size:13px; line-height:1.7; }
 .file-info b { color:var(--fg); }
 
-/* 音调演示 */
-.demo-item { padding:14px; border:1px solid var(--border); border-radius:10px; margin-bottom:12px; background:var(--bg); }
-.demo-item .demo-title { font-size:13px; color:var(--fg-dim); margin-bottom:8px; }
+.demo-item { padding:14px; border:1px solid var(--border); border-radius:10px; margin-bottom:10px; background:var(--bg); }
+.demo-item .demo-title { font-size:13px; color:var(--fg-dim); margin-bottom:4px; }
 .demo-item .demo-title b { color:var(--fg); font-size:15px; }
 
 .setting-row { display:flex; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
@@ -199,6 +198,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
     <div class="brand">📖 日语阅读器</div>
     <button id="btnLoad">载入文本</button>
     <button id="btnSpeak">▶ 朗读</button>
+    <button id="btnPause" disabled>⏸ 暂停</button>
     <button id="btnStop">■ 停止</button>
     <button id="btnSettings">⚙ 设置</button>
     <button id="btnVocab">📚 生词本<span id="vocabCount">0</span></button>
@@ -238,6 +238,10 @@ const isKanaOnly = s => /^[\u3040-\u309F\u30A0-\u30FFー]+$/.test(s);
 function toast(msg, ms=2200) { const t=$('#toast'); t.textContent=msg; t.classList.remove('hidden'); clearTimeout(t._timer); t._timer=setTimeout(()=>t.classList.add('hidden'),ms); }
 function setStatus(msg){ const el=$('#status'); if(el) el.textContent=msg||''; }
 function fmtMB(bytes){ return (bytes/1048576).toFixed(1)+' MB'; }
+function stripHtml(html){
+  const doc = new DOMParser().parseFromString(String(html||''),'text/html');
+  return (doc.body.textContent||'').replace(/\s+/g,' ').trim();
+}
 function renderMarkdown(text){
   let html = escapeHtml(String(text||''));
   html = html.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -290,20 +294,19 @@ function getVocab(){ try{ return JSON.parse(localStorage.getItem(VOCAB_KEY)||'[]
 function saveVocab(v){ localStorage.setItem(VOCAB_KEY, JSON.stringify(v)); updateVocabCount(); }
 function updateVocabCount(){ const el=$('#vocabCount'); if(el) el.textContent=getVocab().length; }
 
-/* ================= AI 缓存 ================= */
+/* ================= AI / OJAD 缓存 ================= */
 const AI_CACHE_KEY = 'jp_reader_ai_cache_v1';
 function getAiCache(){ try{ return JSON.parse(localStorage.getItem(AI_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveAiCache(c){ try{ localStorage.setItem(AI_CACHE_KEY, JSON.stringify(c)); }catch{} }
 function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,40); }
 
-/* ================= OJAD 音调缓存 ================= */
 const OJAD_CACHE_KEY = 'jp_reader_ojad_cache_v1';
 function getOjadCache(){ try{ return JSON.parse(localStorage.getItem(OJAD_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveOjadCache(c){ try{ localStorage.setItem(OJAD_CACHE_KEY, JSON.stringify(c)); }catch{} }
 
-/* ================= 内置音调表（OJAD 失败时的兜底） ================= */
+/* ================= 内置音调表（主要数据源，不依赖网络） ================= */
 const BUILTIN_PITCH = {
-  // 同音异调经典组（教学常用）
+  // 同音异调经典组
   '箸':1, '橋':2, '端':0,
   '雨':1, '飴':0,
   '花':2, '鼻':0,
@@ -311,13 +314,13 @@ const BUILTIN_PITCH = {
   '桃':0, '腿':1, '股':2,
   '鮭':1, '酒':0, '坂':0,
   '秋':1, '飽き':0,
-  // 示例文本中的词
+  // 示例文本
   '猫':1, '名前':0, '人間':0, '見当':0, '吾輩':1,
   '記憶':1, '書生':1, '種族':1, '掌':1, '薬缶':0,
   '煙草':2, '弱る':2, '知る':0, '見る':1, '食べる':2,
   '書く':1, '読む':1, '話す':2, '聞く':0, '行く':0, '来る':1,
   'する':0, 'ある':1, 'いる':0, 'なる':1, 'できる':2,
-  // 高频词
+  // 高频基础词
   'これ':0, 'それ':0, 'あれ':0, 'どれ':1,
   'ここ':0, 'そこ':0, 'あそこ':0, 'どこ':1,
   'わたし':0, 'あなた':2, '彼':1, '彼女':1,
@@ -327,10 +330,19 @@ const BUILTIN_PITCH = {
   '大きい':3, '小さい':3, '高い':2, '安い':2,
   '新しい':4, '古い':2, '良い':1, '悪い':3,
   '美しい':4, '楽しい':3, '嬉しい':3, '悲しい':3,
+  '食べ物':3, '飲み物':2, '買い物':0, '仕事':0, '休み':3,
+  '電車':0, '自動車':2, '自転車':2, '飛行機':2,
+  '電話':0, '手紙':0, '本':1, '雑誌':0, '新聞':0,
 };
 
 /* ================= 状态 ================= */
-const state = { tokenizer:null, tokenizerPromise:null, db:null, zhGloss:null, dictReady:false, dictPromise:null, dictFailed:false, allTokens:[], sentences:[], speaking:false, speakSeq:0, voice:null, lastClick:{x:0,y:0}, diagAbort:null };
+const state = {
+  tokenizer:null, tokenizerPromise:null,
+  db:null, zhGloss:null, dictReady:false, dictPromise:null, dictFailed:false,
+  allTokens:[], sentences:[],
+  speaking:false, paused:false, currentIdx:0, speakSeq:0,
+  voice:null, lastClick:{x:0,y:0}, diagAbort:null
+};
 
 /* ================= 语音 ================= */
 function pickVoice(){
@@ -404,7 +416,7 @@ async function getTokenizer(){
   return state.tokenizerPromise;
 }
 
-/* ================= 带进度的下载 ================= */
+/* ================= 下载 / SQLite ================= */
 async function fetchWithProgress(url, onProgress, firstByteTimeoutMs=25000){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), firstByteTimeoutMs);
@@ -578,7 +590,7 @@ async function initOfflineDict(){
     console.error('[离线词典]', err);
     showDictBanner('error',
       `<b>离线词典加载失败：</b>${escapeHtml(err.message)}<br>
-       <span style="font-size:12px">查词将自动使用 Google 翻译兜底。点击「诊断」查看详情。</span>`);
+       <span style="font-size:12px">查词将自动使用在线兜底。点击「诊断」查看详情。</span>`);
     throw err;
   });
   return state.dictPromise;
@@ -687,37 +699,90 @@ async function fetchLocalDefinition(word, surface){
 
 /* ================= 在线兜底 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
-async function fetchGoogleTranslate(word){
-  const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=${encodeURIComponent(word)}`;
-  const res = await fetch(PROXY + encodeURIComponent(target));
-  if(!res.ok) throw new Error('Google 翻译代理 HTTP '+res.status);
-  const wrapper = await res.json();
-  let raw = wrapper.contents || '';
-  let translated = '';
-  try{ const arr = JSON.parse(raw); translated = (arr[0]||[]).map(s=>s[0]||'').join(''); }
-  catch{ translated = raw; }
-  translated = String(translated).trim();
-  if(!translated || translated===word) throw new Error('Google 翻译无结果');
-  return translated;
+
+/** Wiktionary 官方 REST API，支持 CORS，直连很快 */
+async function fetchWiktionary(word){
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 5000);
+  try{
+    const url = `https://en.wiktionary.org/api/rest_v1/page/definition/${encodeURIComponent(word)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if(!res.ok) throw new Error('Wiktionary HTTP ' + res.status);
+    const data = await res.json();
+    // 优先日语，其次英语
+    const groups = data.ja || data.en || Object.values(data)[0];
+    if(!groups || !groups.length) throw new Error('Wiktionary 无此词条');
+    for(const g of groups){
+      const defs = (g.definitions || [])
+        .map(d => stripHtml(d.definition || ''))
+        .filter(Boolean);
+      if(defs.length){
+        const pos = g.partOfSpeech ? `【${g.partOfSpeech}】` : '';
+        return { text: pos + defs.slice(0, 2).join('; '), source: 'Wiktionary（英/日）' };
+      }
+    }
+    throw new Error('Wiktionary 释义为空');
+  }finally{
+    clearTimeout(timer);
+  }
 }
+
+async function fetchGoogleTranslate(word){
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 8000);
+  try{
+    const target = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=ja&tl=zh-CN&dt=t&q=${encodeURIComponent(word)}`;
+    const res = await fetch(PROXY + encodeURIComponent(target), { signal: controller.signal });
+    if(!res.ok) throw new Error('Google 翻译代理 HTTP '+res.status);
+    const wrapper = await res.json();
+    let raw = wrapper.contents || '';
+    let translated = '';
+    try{ const arr = JSON.parse(raw); translated = (arr[0]||[]).map(s=>s[0]||'').join(''); }
+    catch{ translated = raw; }
+    translated = String(translated).trim();
+    if(!translated || translated===word) throw new Error('Google 翻译无结果');
+    return translated;
+  }finally{
+    clearTimeout(timer);
+  }
+}
+
+/** 级联：本地 → Wiktionary → Google → 本地（兜底重试） */
 async function fetchDefinition(word, surface){
+  // 1. 本地 JMdict
   if(state.dictReady){
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
     }catch(e){}
   }
+  // 2. Wiktionary 直连（快，最多 5 秒）
+  try{
+    const w = await fetchWiktionary(word);
+    if(w && w.text) return w;
+  }catch(e){}
+  // 词典下载中：先返回 Wiktionary 已试过的结果
   if(state.dictPromise && !state.dictReady){
-    try{ const t = await fetchGoogleTranslate(word); if(t) return { text:t, source:'Google 翻译（词典下载中）' }; }catch(e){}
-    try{ const l = await fetchLocalDefinition(word, surface); if(l && l.text) return l; }catch(e){}
-    throw new Error('词典正在下载且在线翻译失败');
+    try{
+      const l = await fetchLocalDefinition(word, surface);
+      if(l && l.text) return l;
+    }catch(e){}
+    throw new Error('词典正在下载，在线查询也未命中');
   }
-  try{ const t = await fetchGoogleTranslate(word); if(t) return { text:t, source:'Google 翻译（词典不可用）' }; }catch(e){}
-  try{ const l = await fetchLocalDefinition(word, surface); if(l && l.text) return l; }catch(e){}
+  // 3. Google 翻译（慢，最后兜底）
+  try{
+    const t = await fetchGoogleTranslate(word);
+    if(t) return { text: t, source: 'Google 翻译（兜底）' };
+  }catch(e){}
+  // 4. 本地再试一次（用户可能刚重试成功）
+  try{
+    const l = await fetchLocalDefinition(word, surface);
+    if(l && l.text) return l;
+  }catch(e){}
   throw new Error('本地词典和在线兜底均未找到释义');
 }
 
-/* ================= 音调：查询 + 渲染 ================= */
+/* ================= 音调：查询 + 渲染（内置表优先，秒出） ================= */
 function splitMora(kana){
   const small = 'ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ';
   const moras = [];
@@ -746,63 +811,39 @@ function pitchToHL(pitchType, moraCount){
   }
   return hl;
 }
-function parseOjadPitch(html){
-  if (!html) return null;
-  const circleMap = { '⓪':0, '①':1, '②':2, '③':3, '④':4, '⑤':5, '⑥':6, '⑦':7, '⑧':8, '⑨':9, '⑩':10 };
-  const m = html.match(/[⓪①②③④⑤⑥⑦⑧⑨⑩]/);
-  if (m) return circleMap[m[0]];
-  const bracket = html.match(/\[(\d{1,2})\]/);
-  if (bracket) return parseInt(bracket[1], 10);
-  return null;
+function pitchLabel(pitch){
+  if (pitch === 0) return { mark: '⓪', name: '平板型' };
+  if (pitch === 1) return { mark: '①', name: '头高型' };
+  const marks = ['②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
+  const mark = marks[pitch-2] || String(pitch);
+  return { mark, name: '中高型' };
 }
+
+/** 只查内置表 + 本地缓存，不发起网络请求，秒出或静默 */
 async function fetchOjadPitch(word){
   const key = String(word||'').trim();
   if (!key) return null;
-
-  // 1. 内置表优先（不依赖网络，稳定）
+  // 内置表优先
   if (Object.prototype.hasOwnProperty.call(BUILTIN_PITCH, key)){
     return { pitch: BUILTIN_PITCH[key], source: '内置音调表' };
   }
-
-  // 2. localStorage 缓存
+  // 用户主动查询过的 OJAD 缓存（保持兼容）
   const cache = getOjadCache();
   if (Object.prototype.hasOwnProperty.call(cache, key)){
     const v = cache[key];
-    if (v === null) return null;  // 之前失败过，直接放弃（避免反复请求）
+    if (v === null) return null;
     return { pitch: v, source: 'OJAD（缓存）' };
   }
-
-  // 3. 请求 OJAD（带 8 秒超时，失败则缓存 null）
-  const target = `https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(key)}`;
-  const proxyUrl = PROXY + encodeURIComponent(target);
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(), 8000);
-  try{
-    const res = await fetch(proxyUrl, { signal: controller.signal });
-    if (!res.ok) throw new Error('OJAD 代理 HTTP ' + res.status);
-    const data = await res.json();
-    const html = data.contents || '';
-    const pitch = parseOjadPitch(html);
-    cache[key] = pitch;
-    saveOjadCache(cache);
-    if (pitch === null) return null;
-    return { pitch, source: 'OJAD' };
-  }catch(e){
-    console.warn('[OJAD] 查询失败（已缓存为 null，不会反复请求）', e);
-    cache[key] = null;
-    saveOjadCache(cache);
-    return null;
-  }finally{
-    clearTimeout(timer);
-  }
+  return null;
 }
 
-/** SVG 音调图：假名在上方，下方画折线，高音点在高位，低音点在低位 */
+/** 缩小版 SVG 音调图：宽 22px，高 22px，假名字号 15px */
 function renderPitchChart(moras, hlSequence, pitchType){
-  const W = 32;   // 每个 mora 的宽度
-  const HIGH_Y = 8;
-  const LOW_Y = 28;
-  const H = 36;
+  const W = 22;        // 每个假名宽度
+  const HIGH_Y = 4;    // 高音点
+  const LOW_Y = 16;    // 低音点
+  const H = 22;        // 总高度
+  const R = 2.5;       // 圆点半径
 
   const points = hlSequence.map((hl, i) => {
     const x = i * W + W/2;
@@ -813,10 +854,9 @@ function renderPitchChart(moras, hlSequence, pitchType){
   const dots = hlSequence.map((hl, i) => {
     const cx = i * W + W/2;
     const cy = hl === 'h' ? HIGH_Y : LOW_Y;
-    return `<circle cx="${cx}" cy="${cy}" r="3.5" fill="#e53935"/>`;
+    return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="#e53935"/>`;
   }).join('');
 
-  // 音调核位置（下降点）：N型第 N 拍，1型第 1 拍，0型没有下降
   let accentDropIdx = -1;
   if (pitchType === 1) accentDropIdx = 0;
   else if (pitchType > 1) accentDropIdx = pitchType - 1;
@@ -831,7 +871,7 @@ function renderPitchChart(moras, hlSequence, pitchType){
     <div class="pitch-chart">
       <div class="pitch-kana">${kanaHtml}</div>
       <svg width="${moras.length * W}" height="${H}" viewBox="0 0 ${moras.length * W} ${H}">
-        <polyline points="${points}" fill="none" stroke="#e53935" stroke-width="2.5"
+        <polyline points="${points}" fill="none" stroke="#e53935" stroke-width="2"
                   stroke-linejoin="round" stroke-linecap="round"/>
         ${dots}
       </svg>
@@ -839,45 +879,29 @@ function renderPitchChart(moras, hlSequence, pitchType){
   `;
 }
 
-/** 把 pitch 数字转成显示用的圈数字和型名 */
-function pitchLabel(pitch){
-  if (pitch === 0) return { mark: '⓪', name: '平板型' };
-  if (pitch === 1) return { mark: '①', name: '头高型' };
-  const marks = ['②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
-  const mark = marks[pitch-2] || String(pitch);
-  if (pitch >= 2) return { mark, name: '中高型' };
-  return { mark: String(pitch), name: '?型' };
-}
-
-/** 尝试渲染音调图，失败静默跳过 */
 async function tryRenderPitch(tok, pitchEl){
   if (!pitchEl) return;
   const reading = tok.reading || '';
   const query = tok.basic || tok.surface;
   if (!reading || !query) return;
-
   const moras = splitMora(reading);
   if (!moras.length) return;
-
   try{
     const result = await fetchOjadPitch(query);
     if (!result || result.pitch === null || result.pitch === undefined) return;
-
     const hl = pitchToHL(result.pitch, moras.length);
     if (!hl) return;
-
     const { mark, name } = pitchLabel(result.pitch);
     pitchEl.innerHTML = `
       <div class="pitch-label">
         <b>${mark} ${name}</b>
-        <span style="margin-left:auto;font-size:10px;opacity:.7">${escapeHtml(result.source)}</span>
+        <span style="margin-left:auto;opacity:.7">${escapeHtml(result.source)}</span>
       </div>
       ${renderPitchChart(moras, hl, result.pitch)}
-      <div class="pitch-note">红线起伏＝音高变化；<b style="font-weight:700">粗体</b>字为音调核（此后下降）</div>
     `;
     pitchEl.classList.remove('hidden');
     positionPopup(state.lastClick.x, state.lastClick.y);
-  }catch(e){ /* 静默 */ }
+  }catch(e){}
 }
 
 /* ================= AI 讲解 ================= */
@@ -1043,7 +1067,7 @@ async function renderArticle(text){
   if(!state.dictFailed) initOfflineDict().catch(()=>{});
 }
 
-/* ================= 朗读与高亮 ================= */
+/* ================= 朗读 / 暂停 / 停止 ================= */
 function highlightSentence(si){
   state.allTokens.forEach(t=>t.el?.classList.remove('hl'));
   if(si==null||si<0)return;
@@ -1051,25 +1075,99 @@ function highlightSentence(si){
   sent.tokenIdxs.forEach(i=>state.allTokens[i]?.el?.classList.add('hl'));
   state.allTokens[sent.tokenIdxs[0]]?.el?.scrollIntoView({block:'center',behavior:'auto'});
 }
-function stopSpeak(){ state.speaking=false; state.speakSeq++; if(typeof speechSynthesis!=='undefined')speechSynthesis.cancel(); highlightSentence(-1); }
-function startSpeak(){
-  if(!state.sentences.length){toast('没有可朗读的内容');return;}
-  if(typeof speechSynthesis==='undefined'){toast('当前浏览器不支持语音合成');return;}
-  stopSpeak(); state.speaking=true; const mySeq=++state.speakSeq; let i=0;
-  const next=()=>{
-    if(!state.speaking||mySeq!==state.speakSeq)return;
-    if(i>=state.sentences.length){ state.speaking=false; highlightSentence(-1); return; }
-    const sent=state.sentences[i], text=(sent.text||'').trim();
-    if(!text){i++;next();return;}
-    const u=new SpeechSynthesisUtterance(text); u.lang='ja-JP'; if(state.voice)u.voice=state.voice;
-    u.rate=Math.max(0.1,Math.min(10,Number(settings.rate)||1)); u.pitch=Math.max(0,Math.min(2,Number(settings.pitch)||1));
-    u.onstart=()=>{ if(mySeq===state.speakSeq)highlightSentence(i); };
-    u.onend=()=>{ if(mySeq===state.speakSeq){i++;next();} };
-    u.onerror=()=>{ if(mySeq===state.speakSeq){i++;next();} };
+
+function resetSpeakButtons(){
+  const p = $('#btnPause');
+  if (p){ p.textContent = '⏸ 暂停'; p.disabled = true; }
+}
+
+function resumeFrom(idx){
+  const mySeq = ++state.speakSeq;
+  let i = idx;
+  const next = ()=>{
+    if(!state.speaking || mySeq !== state.speakSeq) return;
+    if(state.paused) return;
+    if(i >= state.sentences.length){
+      state.speaking = false;
+      state.paused = false;
+      state.currentIdx = 0;
+      resetSpeakButtons();
+      highlightSentence(-1);
+      return;
+    }
+    const sent = state.sentences[i];
+    const text = (sent.text||'').trim();
+    if(!text){ i++; next(); return; }
+    state.currentIdx = i;
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ja-JP';
+    if(state.voice) u.voice = state.voice;
+    u.rate = Math.max(0.1,Math.min(10,Number(settings.rate)||1));
+    u.pitch = Math.max(0,Math.min(2,Number(settings.pitch)||1));
+    u.onstart = ()=>{ if(mySeq === state.speakSeq) highlightSentence(i); };
+    u.onend = ()=>{
+      if(mySeq !== state.speakSeq) return;
+      if(state.paused) return;
+      i++; next();
+    };
+    u.onerror = ()=>{
+      if(mySeq !== state.speakSeq) return;
+      if(state.paused) return;
+      i++; next();
+    };
     speechSynthesis.speak(u);
   };
   next();
 }
+
+function startSpeak(){
+  if(!state.sentences.length){ toast('没有可朗读的内容'); return; }
+  if(typeof speechSynthesis==='undefined'){ toast('当前浏览器不支持语音合成'); return; }
+
+  // 如果是暂停状态，点击「朗读」视为继续
+  if(state.paused){
+    state.paused = false;
+    $('#btnPause').textContent = '⏸ 暂停';
+    $('#btnPause').disabled = false;
+    resumeFrom(state.currentIdx);
+    return;
+  }
+
+  stopSpeak();
+  state.speaking = true;
+  state.paused = false;
+  state.currentIdx = 0;
+  $('#btnPause').disabled = false;
+  $('#btnPause').textContent = '⏸ 暂停';
+  resumeFrom(0);
+}
+
+function pauseSpeak(){
+  if(!state.speaking){ toast('尚未开始朗读'); return; }
+  if(state.paused){
+    // 继续
+    state.paused = false;
+    $('#btnPause').textContent = '⏸ 暂停';
+    resumeFrom(state.currentIdx);
+  } else {
+    // 暂停
+    state.paused = true;
+    state.speakSeq++;
+    try{ speechSynthesis.cancel(); }catch{}
+    $('#btnPause').textContent = '▶ 继续';
+  }
+}
+
+function stopSpeak(){
+  state.speaking = false;
+  state.paused = false;
+  state.currentIdx = 0;
+  state.speakSeq++;
+  if(typeof speechSynthesis!=='undefined') speechSynthesis.cancel();
+  highlightSentence(-1);
+  resetSpeakButtons();
+}
+
 function speakWord(text){
   if(!text||typeof speechSynthesis==='undefined')return;
   speechSynthesis.cancel();
@@ -1109,6 +1207,7 @@ function buildPopupHtml({ main, reading, metaTags }){
       <a href="https://cjjc.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日中</a>
       <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(main)}" target="_blank" rel="noopener">コトバンク</a>
+      <a href="https://en.wiktionary.org/wiki/${encodeURIComponent(main)}" target="_blank" rel="noopener">Wiktionary</a>
       <a href="https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(main)}" target="_blank" rel="noopener">OJAD</a>
     </div>
   `;
@@ -1216,7 +1315,7 @@ function openPitchDemo(){
     return `
       <div class="demo-item">
         <div class="demo-title">
-          <b>${escapeHtml(g.word)}</b>（${escapeHtml(g.reading)}） · 意思：${escapeHtml(g.meaning)}
+          <b>${escapeHtml(g.word)}</b>（${escapeHtml(g.reading)}） · ${escapeHtml(g.meaning)}
           <span style="margin-left:8px;color:#e53935;font-weight:600">${mark} ${name}</span>
         </div>
         ${renderPitchChart(moras, hl, g.pitch)}
@@ -1228,12 +1327,12 @@ function openPitchDemo(){
     <div class="modal-head"><h2>音调图演示</h2><button class="close-btn" data-close>✕</button></div>
     <div class="modal-body">
       <p class="hint" style="margin-bottom:16px">
-        红色折线表示音高变化：<b>线在上方＝高音，线在下方＝低音</b>。
-        同一个假名读音，音调不同意思就完全不同。粗体假名是音调核，此后音高下降。
+        红线起伏表示音高：<b>线在上方＝高音，线在下方＝低音</b>。
+        同一读音、不同音调意思完全不同。粗体假名是音调核，此后音高下降。
       </p>
       ${html}
       <p class="hint" style="margin-top:16px;text-align:center">
-        以上数据来自内置音调表。实际查词时优先用内置表，其次查 OJAD。
+        数据来自内置音调表。查词时优先用内置表，其次读本地 OJAD 缓存。
       </p>
     </div>
   `);
@@ -1528,6 +1627,7 @@ $('#btnLoad').onclick=openLoadModal;
 $('#btnSettings').onclick=openSettingsModal;
 $('#btnVocab').onclick=openVocabModal;
 $('#btnSpeak').onclick=startSpeak;
+$('#btnPause').onclick=pauseSpeak;
 $('#btnStop').onclick=stopSpeak;
 $('#btnSampleEmpty').onclick=()=>renderArticle(SAMPLE);
 
@@ -1564,7 +1664,7 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-console.log('[日语阅读器] 已就绪。含内置音调表、SVG 音调图、AI 六段式讲解。');
+console.log('[日语阅读器] 已就绪。含内置音调表、Wiktionary 直连、朗读暂停。');
 </script>
 </body>
 </html>
