@@ -297,10 +297,7 @@ function saveAiCache(c){ try{ localStorage.setItem(AI_CACHE_KEY, JSON.stringify(
 function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,40); }
 
 /* ================= Kanjium 音调数据（本地解析） ================= */
-// 数据来源：https://github.com/mifunetoshiro/kanjium/blob/master/data/source_files/raw/accents.txt
-// 每行格式：词形<TAB>读音<TAB>音调核位置（0/1/N）
-// 许可：CC BY-SA 4.0，使用时需注明出处
-const KANJIUM_PITCH = new Map();  // key: 词形|读音 → pitch number
+const KANJIUM_PITCH = new Map();
 
 async function loadKanjiumPitch(){
   setStatus('加载 Kanjium 音调数据…');
@@ -319,7 +316,6 @@ async function loadKanjiumPitch(){
       const reading = parts[1].trim();
       const pitch = parseInt(parts[2].trim(), 10);
       if(!word || !reading || isNaN(pitch)) continue;
-      // 同时存 "词形|读音" 和单独 "词形" 两种键，提高命中率
       KANJIUM_PITCH.set(word + '|' + reading, pitch);
       if(!KANJIUM_PITCH.has(word)) KANJIUM_PITCH.set(word, pitch);
       count++;
@@ -330,21 +326,16 @@ async function loadKanjiumPitch(){
   }catch(e){
     console.warn('[Kanjium] 加载失败', e);
     setStatus('音调数据加载失败');
-    // 不抛错，不影响主流程
   }
 }
 
-/** 从 Kanjium Map 查询音调 */
 function fetchKanjiumPitch(word, reading){
   const w = String(word||'').trim();
   const r = String(reading||'').trim();
   if(!w) return null;
-
-  // 优先 词形|读音 精确匹配
   if(r && KANJIUM_PITCH.has(w + '|' + r)){
     return { pitch: KANJIUM_PITCH.get(w + '|' + r), source: 'Kanjium（本地）' };
   }
-  // 其次只匹配词形
   if(KANJIUM_PITCH.has(w)){
     return { pitch: KANJIUM_PITCH.get(w), source: 'Kanjium（本地）' };
   }
@@ -715,9 +706,10 @@ async function fetchLocalDefinition(word, surface){
   };
 }
 
-/* ================= 在线兜底 ================= */
+/* ================= 在线词典 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
+/** Wiktionary 官方 REST API，支持 CORS，直连较快 */
 async function fetchWiktionary(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 5000);
@@ -743,6 +735,51 @@ async function fetchWiktionary(word){
   }
 }
 
+/** Jisho API（基于 JMdict，质量高），必须走代理 */
+async function fetchJishoViaProxy(word){
+  const target = `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(word)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 6000);
+  try{
+    const res = await fetch(PROXY + encodeURIComponent(target), { signal: controller.signal });
+    if(!res.ok) throw new Error('Jisho 代理 HTTP ' + res.status);
+    const wrapper = await res.json();
+    const data = JSON.parse(wrapper.contents || '{}');
+    const entry = data?.data?.[0];
+    if(!entry) throw new Error('Jisho 无此词条');
+    const sense = entry.senses?.[0];
+    if(!sense || !sense.english_definitions?.length) throw new Error('Jisho 释义为空');
+    const pos = sense.parts_of_speech?.join('/') || '';
+    const defs = sense.english_definitions.slice(0, 3).join('; ');
+    return { text: (pos ? `【${pos}】` : '') + defs, source: 'Jisho (英)' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Jotoba API（存在已知 CORS 问题，直连多半失败，作为可选兜底） */
+async function fetchJotoba(word){
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 4000);
+  try{
+    const url = `https://jotoba.de/api/search/words?query=${encodeURIComponent(word)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    if(!res.ok) throw new Error('Jotoba HTTP ' + res.status);
+    const data = await res.json();
+    const entry = data?.words?.[0];
+    if(!entry) throw new Error('Jotoba 无此词条');
+    const senses = entry.senses?.[0]?.glosses || entry.glosses;
+    if(!senses?.length) throw new Error('Jotoba 释义为空');
+    return { text: senses.slice(0, 3).join('; '), source: 'Jotoba (英)' };
+  } catch (e) {
+    console.warn('[Jotoba] 查询失败（常见原因：CORS 拦截）', e.message);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Google 翻译（经代理，最后兜底） */
 async function fetchGoogleTranslate(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 8000);
@@ -763,33 +800,60 @@ async function fetchGoogleTranslate(word){
   }
 }
 
+/**
+ * 级联查词：
+ *   本地 JMdict → Wiktionary → Jisho(代理) → Jotoba → Google(代理) → 本地再试
+ * 本地离线词典仍在下载中时，中途插入一次本地重试，避免无谓等待。
+ */
 async function fetchDefinition(word, surface){
+  // 1. 本地离线词典
   if(state.dictReady){
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
     }catch(e){}
   }
+
+  // 2. Wiktionary 直连
   try{
     const w = await fetchWiktionary(word);
     if(w && w.text) return w;
   }catch(e){}
+
+  // 3. Jisho（经代理）
+  try{
+    const j = await fetchJishoViaProxy(word);
+    if(j && j.text) return j;
+  }catch(e){}
+
+  // 若离线词典还在下载中，先试试本地是否已就绪，再决定是否继续在线
   if(state.dictPromise && !state.dictReady){
     try{
       const l = await fetchLocalDefinition(word, surface);
       if(l && l.text) return l;
     }catch(e){}
-    throw new Error('词典正在下载，在线查询也未命中');
+    throw new Error('离线词典下载中，在线查询也未命中，请稍后再试');
   }
+
+  // 4. Jotoba（可选，多半因 CORS 失败）
+  try{
+    const jo = await fetchJotoba(word);
+    if(jo && jo.text) return jo;
+  }catch(e){}
+
+  // 5. Google 翻译（代理兜底）
   try{
     const t = await fetchGoogleTranslate(word);
     if(t) return { text: t, source: 'Google 翻译（兜底）' };
   }catch(e){}
+
+  // 6. 再试一次本地（用户可能刚重试成功）
   try{
     const l = await fetchLocalDefinition(word, surface);
     if(l && l.text) return l;
   }catch(e){}
-  throw new Error('本地词典和在线兜底均未找到释义');
+
+  throw new Error('本地词典和所有在线词典源均未返回释义');
 }
 
 /* ================= 音调：Kanjium 本地查询 + 渲染 ================= */
@@ -879,7 +943,6 @@ async function tryRenderPitch(tok, pitchEl){
   const moras = splitMora(reading);
   if (!moras.length) return;
 
-  // 从 Kanjium 本地 Map 查询（毫秒级，无需网络）
   const result = fetchKanjiumPitch(query, reading);
   if (!result || result.pitch === null || result.pitch === undefined) return;
 
@@ -1190,6 +1253,7 @@ function buildPopupHtml({ main, reading, metaTags }){
       <a href="https://cjjc.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日中</a>
       <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(main)}" target="_blank" rel="noopener">コトバンク</a>
+      <a href="https://jisho.org/search/${encodeURIComponent(main)}" target="_blank" rel="noopener">Jisho</a>
       <a href="https://en.wiktionary.org/wiki/${encodeURIComponent(main)}" target="_blank" rel="noopener">Wiktionary</a>
       <a href="https://www.gavo.t.u-tokyo.ac.jp/ojad/search/index/word:${encodeURIComponent(main)}" target="_blank" rel="noopener">OJAD</a>
     </div>
@@ -1442,8 +1506,8 @@ function openSettingsModal(){
         <button id="btnDictReset" style="flex:0 0 auto">清空词典缓存</button>
       </div>
       <p class="hint" style="margin-top:4px">
-        音调数据来自 Kanjium 本地文件（<code>dict/accents.txt</code>），无需网络请求。
-        如果某词的音调图未显示，可能是 Kanjium 未收录该词，不影响释义和 AI 讲解。
+        音调数据来自 Kanjium 本地文件（<code>dict/accents.txt</code>）。
+        在线查词按 <b>Wiktionary → Jisho → Jotoba → Google 翻译</b> 级联尝试，哪一步先成功用哪一步。
       </p>
 
       <div class="row-btns" style="margin-top:18px">
@@ -1587,9 +1651,8 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-// 后台加载 Kanjium 音调数据，不阻塞界面
 loadKanjiumPitch().catch(()=>{});
-console.log('[日语阅读器] 已就绪。音调数据来自 Kanjium 本地文件。');
+console.log('[日语阅读器] 已就绪。在线查词级联：Wiktionary → Jisho → Jotoba → Google。');
 </script>
 </body>
 </html>
