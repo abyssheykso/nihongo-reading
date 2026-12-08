@@ -83,7 +83,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* ============ 音调图 ============ */
+/* ============ 音调图（Kanjium 本地数据） ============ */
 .popup-pitch {
   padding:8px 10px 6px;
   background:var(--bg);
@@ -148,10 +148,6 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .file-drop .file-hint { font-size:12px; color:var(--fg-dim); line-height:1.7; }
 .file-info { margin-top:12px; padding:8px 12px; background:var(--bg); border-radius:8px; font-size:13px; line-height:1.7; }
 .file-info b { color:var(--fg); }
-
-.demo-item { padding:14px; border:1px solid var(--border); border-radius:10px; margin-bottom:10px; background:var(--bg); }
-.demo-item .demo-title { font-size:13px; color:var(--fg-dim); margin-bottom:4px; }
-.demo-item .demo-title b { color:var(--fg); font-size:15px; }
 
 .setting-row { display:flex; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap; }
 .setting-row label { flex:0 0 90px; font-size:13px; color:var(--fg-dim); }
@@ -294,15 +290,66 @@ function getVocab(){ try{ return JSON.parse(localStorage.getItem(VOCAB_KEY)||'[]
 function saveVocab(v){ localStorage.setItem(VOCAB_KEY, JSON.stringify(v)); updateVocabCount(); }
 function updateVocabCount(){ const el=$('#vocabCount'); if(el) el.textContent=getVocab().length; }
 
-/* ================= AI / OJAD 缓存 ================= */
+/* ================= AI 缓存 ================= */
 const AI_CACHE_KEY = 'jp_reader_ai_cache_v1';
 function getAiCache(){ try{ return JSON.parse(localStorage.getItem(AI_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveAiCache(c){ try{ localStorage.setItem(AI_CACHE_KEY, JSON.stringify(c)); }catch{} }
 function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,40); }
 
-const OJAD_CACHE_KEY = 'jp_reader_ojad_cache_v1';
-function getOjadCache(){ try{ return JSON.parse(localStorage.getItem(OJAD_CACHE_KEY)||'{}'); }catch{ return {}; } }
-function saveOjadCache(c){ try{ localStorage.setItem(OJAD_CACHE_KEY, JSON.stringify(c)); }catch{} }
+/* ================= Kanjium 音调数据（本地解析） ================= */
+// 数据来源：https://github.com/mifunetoshiro/kanjium/blob/master/data/source_files/raw/accents.txt
+// 每行格式：词形<TAB>读音<TAB>音调核位置（0/1/N）
+// 许可：CC BY-SA 4.0，使用时需注明出处
+const KANJIUM_PITCH = new Map();  // key: 词形|读音 → pitch number
+
+async function loadKanjiumPitch(){
+  setStatus('加载 Kanjium 音调数据…');
+  try{
+    const res = await fetch('./dict/accents.txt');
+    if(!res.ok) throw new Error('accents.txt 不可访问（HTTP ' + res.status + '）');
+    const text = await res.text();
+    const lines = text.split('\n');
+    let count = 0;
+    for(const line of lines){
+      const t = line.trim();
+      if(!t) continue;
+      const parts = t.split('\t');
+      if(parts.length < 3) continue;
+      const word = parts[0].trim();
+      const reading = parts[1].trim();
+      const pitch = parseInt(parts[2].trim(), 10);
+      if(!word || !reading || isNaN(pitch)) continue;
+      // 同时存 "词形|读音" 和单独 "词形" 两种键，提高命中率
+      KANJIUM_PITCH.set(word + '|' + reading, pitch);
+      if(!KANJIUM_PITCH.has(word)) KANJIUM_PITCH.set(word, pitch);
+      count++;
+    }
+    console.log('[Kanjium] 音调数据加载完成，行数：', count);
+    setStatus('音调数据就绪');
+    setTimeout(()=>{ if($('#status')?.textContent === '音调数据就绪') setStatus(''); }, 2000);
+  }catch(e){
+    console.warn('[Kanjium] 加载失败', e);
+    setStatus('音调数据加载失败');
+    // 不抛错，不影响主流程
+  }
+}
+
+/** 从 Kanjium Map 查询音调 */
+function fetchKanjiumPitch(word, reading){
+  const w = String(word||'').trim();
+  const r = String(reading||'').trim();
+  if(!w) return null;
+
+  // 优先 词形|读音 精确匹配
+  if(r && KANJIUM_PITCH.has(w + '|' + r)){
+    return { pitch: KANJIUM_PITCH.get(w + '|' + r), source: 'Kanjium（本地）' };
+  }
+  // 其次只匹配词形
+  if(KANJIUM_PITCH.has(w)){
+    return { pitch: KANJIUM_PITCH.get(w), source: 'Kanjium（本地）' };
+  }
+  return null;
+}
 
 /* ================= 状态 ================= */
 const state = {
@@ -622,6 +669,8 @@ async function runDiagnose(){
   push(''); push('【5】sql.js 与 pako');
   push('  sql.js 已加载: ' + (typeof initSqlJs === 'function' ? '是' : '否'));
   push('  pako 已加载: ' + (typeof pako === 'object' ? '是' : '否'));
+  push(''); push('【6】Kanjium 音调数据');
+  push('  Map 大小: ' + KANJIUM_PITCH.size);
   flush();
 }
 
@@ -666,7 +715,7 @@ async function fetchLocalDefinition(word, surface){
   };
 }
 
-/* ================= 在线词典兜底 ================= */
+/* ================= 在线兜底 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
 async function fetchWiktionary(word){
@@ -743,7 +792,7 @@ async function fetchDefinition(word, surface){
   throw new Error('本地词典和在线兜底均未找到释义');
 }
 
-/* ================= 音调：OJAD 官方 API（直连 + 代理兜底） ================= */
+/* ================= 音调：Kanjium 本地查询 + 渲染 ================= */
 function splitMora(kana){
   const small = 'ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ';
   const moras = [];
@@ -778,63 +827,6 @@ function pitchLabel(pitch){
   const marks = ['②','③','④','⑤','⑥','⑦','⑧','⑨','⑩'];
   const mark = marks[pitch-2] || String(pitch);
   return { mark, name: '中高型' };
-}
-
-/** 调用 OJAD 官方 REST API 获取音调核位置 */
-async function fetchOjadApiPitch(word){
-  const key = String(word||'').trim();
-  if (!key) return null;
-
-  // 1. 本地缓存
-  const cache = getOjadCache();
-  if (Object.prototype.hasOwnProperty.call(cache, key)){
-    const v = cache[key];
-    if (v === null) return null;
-    return { pitch: v, source: 'OJAD API（缓存）' };
-  }
-
-  const apiUrl = `https://www.gavo.t.u-tokyo.ac.jp/ojad/api/accent?word=${encodeURIComponent(key)}`;
-  const controller = new AbortController();
-  const timer = setTimeout(()=>controller.abort(), 6000);
-
-  try {
-    let data;
-    // 尝试直连
-    try {
-      const res = await fetch(apiUrl, { signal: controller.signal });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      data = await res.json();
-    } catch (directErr) {
-      // 直连失败（可能是 CORS），走代理
-      const proxyUrl = PROXY + encodeURIComponent(apiUrl);
-      const res = await fetch(proxyUrl, { signal: controller.signal });
-      if (!res.ok) throw new Error('代理 HTTP ' + res.status);
-      const wrapper = await res.json();
-      data = JSON.parse(wrapper.contents || '{}');
-    }
-
-    // 解析返回：期望有 accent 字段，可能是数字或字符串
-    let pitch = data?.accent ?? data?.pitch ?? data?.accent_type;
-    if (pitch !== undefined && pitch !== null) {
-      pitch = parseInt(String(pitch).replace(/[^\d]/g,''), 10);
-      if (!isNaN(pitch)) {
-        cache[key] = pitch;
-        saveOjadCache(cache);
-        return { pitch, source: 'OJAD API' };
-      }
-    }
-    // 未找到有效音调
-    cache[key] = null;
-    saveOjadCache(cache);
-    return null;
-  } catch (e) {
-    console.warn('[OJAD API] 查询失败（已缓存 null，不会反复请求）', e);
-    cache[key] = null;
-    saveOjadCache(cache);
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function renderPitchChart(moras, hlSequence, pitchType){
@@ -883,24 +875,27 @@ async function tryRenderPitch(tok, pitchEl){
   const reading = tok.reading || '';
   const query = tok.basic || tok.surface;
   if (!reading || !query) return;
+
   const moras = splitMora(reading);
   if (!moras.length) return;
-  try{
-    const result = await fetchOjadApiPitch(query);
-    if (!result || result.pitch === null || result.pitch === undefined) return;
-    const hl = pitchToHL(result.pitch, moras.length);
-    if (!hl) return;
-    const { mark, name } = pitchLabel(result.pitch);
-    pitchEl.innerHTML = `
-      <div class="pitch-label">
-        <b>${mark} ${name}</b>
-        <span style="margin-left:auto;opacity:.7">${escapeHtml(result.source)}</span>
-      </div>
-      ${renderPitchChart(moras, hl, result.pitch)}
-    `;
-    pitchEl.classList.remove('hidden');
-    positionPopup(state.lastClick.x, state.lastClick.y);
-  }catch(e){}
+
+  // 从 Kanjium 本地 Map 查询（毫秒级，无需网络）
+  const result = fetchKanjiumPitch(query, reading);
+  if (!result || result.pitch === null || result.pitch === undefined) return;
+
+  const hl = pitchToHL(result.pitch, moras.length);
+  if (!hl) return;
+
+  const { mark, name } = pitchLabel(result.pitch);
+  pitchEl.innerHTML = `
+    <div class="pitch-label">
+      <b>${mark} ${name}</b>
+      <span style="margin-left:auto;opacity:.7">${escapeHtml(result.source)}</span>
+    </div>
+    ${renderPitchChart(moras, hl, result.pitch)}
+  `;
+  pitchEl.classList.remove('hidden');
+  positionPopup(state.lastClick.x, state.lastClick.y);
 }
 
 /* ================= AI 讲解 ================= */
@@ -937,7 +932,7 @@ async function runAiExplain(tok, onUpdate, opts={}){
 
   let pitchInfo = '';
   try{
-    const p = await fetchOjadApiPitch(basic);
+    const p = fetchKanjiumPitch(basic, reading);
     if (p && p.pitch !== null && p.pitch !== undefined) pitchInfo = String(p.pitch);
   }catch(e){}
 
@@ -952,7 +947,7 @@ async function runAiExplain(tok, onUpdate, opts={}){
 - 活用形：${tok.conjForm || '无'}
 - 原句：${sentence}
 - 参考释义：${existingDef || '无'}
-- OJAD 音调（词典形）：${pitchInfo || '未获取到，请凭知识库判断'}
+- Kanjium 音调（词典形）：${pitchInfo || '未获取到，请凭知识库判断'}
 
 请严格按以下 6 个板块输出，用「**1. 标题**」这种形式作为小标题，每个板块 2–4 句话，不要长篇大论：
 
@@ -1062,7 +1057,7 @@ async function renderArticle(text){
   });
 
   if(!state.allTokens.length) container.innerHTML='<div class="empty-hint">没有可显示的文本</div>';
-  $('#readerWrap').scrollTo?.({top:0,left:0,behavior:'auto'});
+  $('#readerWrap').scrollTo?.({top:0,behavior:'auto'});
   if(!state.dictFailed) initOfflineDict().catch(()=>{});
 }
 
@@ -1443,13 +1438,12 @@ function openSettingsModal(){
 
       <div class="section-title">音调与词典</div>
       <div class="setting-row" style="gap:8px">
-        <button id="btnOjadClear" style="flex:0 0 auto">清空音调缓存</button>
         <button id="btnDictStatus" style="flex:0 0 auto">显示词典状态</button>
         <button id="btnDictReset" style="flex:0 0 auto">清空词典缓存</button>
       </div>
       <p class="hint" style="margin-top:4px">
-        音调数据来自 OJAD 官方 API。查询结果会缓存在本地，同一词不会重复请求。
-        如果某词的音调图未显示，可能是 OJAD 未收录或 API 暂时不可达，不影响释义和 AI 讲解。
+        音调数据来自 Kanjium 本地文件（<code>dict/accents.txt</code>），无需网络请求。
+        如果某词的音调图未显示，可能是 Kanjium 未收录该词，不影响释义和 AI 讲解。
       </p>
 
       <div class="row-btns" style="margin-top:18px">
@@ -1524,7 +1518,6 @@ function openSettingsModal(){
       out.textContent = '失败：' + e.message + '（若 CORS 报错，需让服务端开启跨域头）';
     }
   };
-  $('#btnOjadClear').onclick=()=>{ localStorage.removeItem(OJAD_CACHE_KEY); toast('音调缓存已清空'); };
   $('#btnDictStatus').onclick=()=>{
     if(state.dictReady){ showDictBanner('success', '<b>离线词典已就绪</b>，' + (state.zhGloss?.size ? `中文补充 ${state.zhGloss.size} 词条` : '未加载中文补充')); }
     else if(state.dictFailed){ showDictBanner('error', '<b>离线词典加载失败</b>，点「诊断」查看详情。'); }
@@ -1594,7 +1587,9 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-console.log('[日语阅读器] 已就绪。音调数据来自 OJAD 官方 API。');
+// 后台加载 Kanjium 音调数据，不阻塞界面
+loadKanjiumPitch().catch(()=>{});
+console.log('[日语阅读器] 已就绪。音调数据来自 Kanjium 本地文件。');
 </script>
 </body>
 </html>
