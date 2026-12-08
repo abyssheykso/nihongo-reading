@@ -83,7 +83,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* ============ 音调图（缩小版） ============ */
+/* ============ 音调图 ============ */
 .popup-pitch {
   padding:8px 10px 6px;
   background:var(--bg);
@@ -303,37 +303,6 @@ function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,
 const OJAD_CACHE_KEY = 'jp_reader_ojad_cache_v1';
 function getOjadCache(){ try{ return JSON.parse(localStorage.getItem(OJAD_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveOjadCache(c){ try{ localStorage.setItem(OJAD_CACHE_KEY, JSON.stringify(c)); }catch{} }
-
-/* ================= 内置音调表（主要数据源，不依赖网络） ================= */
-const BUILTIN_PITCH = {
-  // 同音异调经典组
-  '箸':1, '橋':2, '端':0,
-  '雨':1, '飴':0,
-  '花':2, '鼻':0,
-  '紙':2, '神':1, '髪':1,
-  '桃':0, '腿':1, '股':2,
-  '鮭':1, '酒':0, '坂':0,
-  '秋':1, '飽き':0,
-  // 示例文本
-  '猫':1, '名前':0, '人間':0, '見当':0, '吾輩':1,
-  '記憶':1, '書生':1, '種族':1, '掌':1, '薬缶':0,
-  '煙草':2, '弱る':2, '知る':0, '見る':1, '食べる':2,
-  '書く':1, '読む':1, '話す':2, '聞く':0, '行く':0, '来る':1,
-  'する':0, 'ある':1, 'いる':0, 'なる':1, 'できる':2,
-  // 高频基础词
-  'これ':0, 'それ':0, 'あれ':0, 'どれ':1,
-  'ここ':0, 'そこ':0, 'あそこ':0, 'どこ':1,
-  'わたし':0, 'あなた':2, '彼':1, '彼女':1,
-  '日本':2, '日本語':0, '学校':0, '先生':3, '学生':0,
-  '今日':1, '明日':2, '昨日':1, '毎日':1, '時間':1,
-  '水':0, '火':1, '土':1, '金':1, '木':0,
-  '大きい':3, '小さい':3, '高い':2, '安い':2,
-  '新しい':4, '古い':2, '良い':1, '悪い':3,
-  '美しい':4, '楽しい':3, '嬉しい':3, '悲しい':3,
-  '食べ物':3, '飲み物':2, '買い物':0, '仕事':0, '休み':3,
-  '電車':0, '自動車':2, '自転車':2, '飛行機':2,
-  '電話':0, '手紙':0, '本':1, '雑誌':0, '新聞':0,
-};
 
 /* ================= 状态 ================= */
 const state = {
@@ -697,10 +666,9 @@ async function fetchLocalDefinition(word, surface){
   };
 }
 
-/* ================= 在线兜底 ================= */
+/* ================= 在线词典兜底 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
-/** Wiktionary 官方 REST API，支持 CORS，直连很快 */
 async function fetchWiktionary(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 5000);
@@ -709,7 +677,6 @@ async function fetchWiktionary(word){
     const res = await fetch(url, { signal: controller.signal });
     if(!res.ok) throw new Error('Wiktionary HTTP ' + res.status);
     const data = await res.json();
-    // 优先日语，其次英语
     const groups = data.ja || data.en || Object.values(data)[0];
     if(!groups || !groups.length) throw new Error('Wiktionary 无此词条');
     for(const g of groups){
@@ -747,21 +714,17 @@ async function fetchGoogleTranslate(word){
   }
 }
 
-/** 级联：本地 → Wiktionary → Google → 本地（兜底重试） */
 async function fetchDefinition(word, surface){
-  // 1. 本地 JMdict
   if(state.dictReady){
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
     }catch(e){}
   }
-  // 2. Wiktionary 直连（快，最多 5 秒）
   try{
     const w = await fetchWiktionary(word);
     if(w && w.text) return w;
   }catch(e){}
-  // 词典下载中：先返回 Wiktionary 已试过的结果
   if(state.dictPromise && !state.dictReady){
     try{
       const l = await fetchLocalDefinition(word, surface);
@@ -769,12 +732,10 @@ async function fetchDefinition(word, surface){
     }catch(e){}
     throw new Error('词典正在下载，在线查询也未命中');
   }
-  // 3. Google 翻译（慢，最后兜底）
   try{
     const t = await fetchGoogleTranslate(word);
     if(t) return { text: t, source: 'Google 翻译（兜底）' };
   }catch(e){}
-  // 4. 本地再试一次（用户可能刚重试成功）
   try{
     const l = await fetchLocalDefinition(word, surface);
     if(l && l.text) return l;
@@ -782,7 +743,7 @@ async function fetchDefinition(word, surface){
   throw new Error('本地词典和在线兜底均未找到释义');
 }
 
-/* ================= 音调：查询 + 渲染（内置表优先，秒出） ================= */
+/* ================= 音调：OJAD 官方 API（直连 + 代理兜底） ================= */
 function splitMora(kana){
   const small = 'ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ';
   const moras = [];
@@ -819,31 +780,69 @@ function pitchLabel(pitch){
   return { mark, name: '中高型' };
 }
 
-/** 只查内置表 + 本地缓存，不发起网络请求，秒出或静默 */
-async function fetchOjadPitch(word){
+/** 调用 OJAD 官方 REST API 获取音调核位置 */
+async function fetchOjadApiPitch(word){
   const key = String(word||'').trim();
   if (!key) return null;
-  // 内置表优先
-  if (Object.prototype.hasOwnProperty.call(BUILTIN_PITCH, key)){
-    return { pitch: BUILTIN_PITCH[key], source: '内置音调表' };
-  }
-  // 用户主动查询过的 OJAD 缓存（保持兼容）
+
+  // 1. 本地缓存
   const cache = getOjadCache();
   if (Object.prototype.hasOwnProperty.call(cache, key)){
     const v = cache[key];
     if (v === null) return null;
-    return { pitch: v, source: 'OJAD（缓存）' };
+    return { pitch: v, source: 'OJAD API（缓存）' };
   }
-  return null;
+
+  const apiUrl = `https://www.gavo.t.u-tokyo.ac.jp/ojad/api/accent?word=${encodeURIComponent(key)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(()=>controller.abort(), 6000);
+
+  try {
+    let data;
+    // 尝试直连
+    try {
+      const res = await fetch(apiUrl, { signal: controller.signal });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      data = await res.json();
+    } catch (directErr) {
+      // 直连失败（可能是 CORS），走代理
+      const proxyUrl = PROXY + encodeURIComponent(apiUrl);
+      const res = await fetch(proxyUrl, { signal: controller.signal });
+      if (!res.ok) throw new Error('代理 HTTP ' + res.status);
+      const wrapper = await res.json();
+      data = JSON.parse(wrapper.contents || '{}');
+    }
+
+    // 解析返回：期望有 accent 字段，可能是数字或字符串
+    let pitch = data?.accent ?? data?.pitch ?? data?.accent_type;
+    if (pitch !== undefined && pitch !== null) {
+      pitch = parseInt(String(pitch).replace(/[^\d]/g,''), 10);
+      if (!isNaN(pitch)) {
+        cache[key] = pitch;
+        saveOjadCache(cache);
+        return { pitch, source: 'OJAD API' };
+      }
+    }
+    // 未找到有效音调
+    cache[key] = null;
+    saveOjadCache(cache);
+    return null;
+  } catch (e) {
+    console.warn('[OJAD API] 查询失败（已缓存 null，不会反复请求）', e);
+    cache[key] = null;
+    saveOjadCache(cache);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** 缩小版 SVG 音调图：宽 22px，高 22px，假名字号 15px */
 function renderPitchChart(moras, hlSequence, pitchType){
-  const W = 22;        // 每个假名宽度
-  const HIGH_Y = 4;    // 高音点
-  const LOW_Y = 16;    // 低音点
-  const H = 22;        // 总高度
-  const R = 2.5;       // 圆点半径
+  const W = 22;
+  const HIGH_Y = 4;
+  const LOW_Y = 16;
+  const H = 22;
+  const R = 2.5;
 
   const points = hlSequence.map((hl, i) => {
     const x = i * W + W/2;
@@ -887,7 +886,7 @@ async function tryRenderPitch(tok, pitchEl){
   const moras = splitMora(reading);
   if (!moras.length) return;
   try{
-    const result = await fetchOjadPitch(query);
+    const result = await fetchOjadApiPitch(query);
     if (!result || result.pitch === null || result.pitch === undefined) return;
     const hl = pitchToHL(result.pitch, moras.length);
     if (!hl) return;
@@ -938,7 +937,7 @@ async function runAiExplain(tok, onUpdate, opts={}){
 
   let pitchInfo = '';
   try{
-    const p = await fetchOjadPitch(basic);
+    const p = await fetchOjadApiPitch(basic);
     if (p && p.pitch !== null && p.pitch !== undefined) pitchInfo = String(p.pitch);
   }catch(e){}
 
@@ -1075,12 +1074,10 @@ function highlightSentence(si){
   sent.tokenIdxs.forEach(i=>state.allTokens[i]?.el?.classList.add('hl'));
   state.allTokens[sent.tokenIdxs[0]]?.el?.scrollIntoView({block:'center',behavior:'auto'});
 }
-
 function resetSpeakButtons(){
   const p = $('#btnPause');
   if (p){ p.textContent = '⏸ 暂停'; p.disabled = true; }
 }
-
 function resumeFrom(idx){
   const mySeq = ++state.speakSeq;
   let i = idx;
@@ -1119,12 +1116,9 @@ function resumeFrom(idx){
   };
   next();
 }
-
 function startSpeak(){
   if(!state.sentences.length){ toast('没有可朗读的内容'); return; }
   if(typeof speechSynthesis==='undefined'){ toast('当前浏览器不支持语音合成'); return; }
-
-  // 如果是暂停状态，点击「朗读」视为继续
   if(state.paused){
     state.paused = false;
     $('#btnPause').textContent = '⏸ 暂停';
@@ -1132,7 +1126,6 @@ function startSpeak(){
     resumeFrom(state.currentIdx);
     return;
   }
-
   stopSpeak();
   state.speaking = true;
   state.paused = false;
@@ -1141,23 +1134,19 @@ function startSpeak(){
   $('#btnPause').textContent = '⏸ 暂停';
   resumeFrom(0);
 }
-
 function pauseSpeak(){
   if(!state.speaking){ toast('尚未开始朗读'); return; }
   if(state.paused){
-    // 继续
     state.paused = false;
     $('#btnPause').textContent = '⏸ 暂停';
     resumeFrom(state.currentIdx);
   } else {
-    // 暂停
     state.paused = true;
     state.speakSeq++;
     try{ speechSynthesis.cancel(); }catch{}
     $('#btnPause').textContent = '▶ 继续';
   }
 }
-
 function stopSpeak(){
   state.speaking = false;
   state.paused = false;
@@ -1167,7 +1156,6 @@ function stopSpeak(){
   highlightSentence(-1);
   resetSpeakButtons();
 }
-
 function speakWord(text){
   if(!text||typeof speechSynthesis==='undefined')return;
   speechSynthesis.cancel();
@@ -1254,9 +1242,7 @@ function showPopup(tokIdx,x,y){
   attachAiHandler({ tok, aiEl: popup.querySelector('#popupAi'), aiBtn: popup.querySelector('[data-act="ai"]') });
   popup.classList.remove('hidden');
   positionPopup(x,y);
-
   tryRenderPitch(tok, popup.querySelector('#popupPitch'));
-
   const defEl = popup.querySelector('#popupDef');
   const myIdx = tokIdx;
   fetchDefinition(query, tok.surface)
@@ -1287,57 +1273,12 @@ function showPopupByText(rawText, x, y){
   attachAiHandler({ tok: tmpTok, aiEl: popup.querySelector('#popupAi'), aiBtn: popup.querySelector('[data-act="ai"]') });
   popup.classList.remove('hidden');
   positionPopup(x,y);
-
   const defEl = popup.querySelector('#popupDef');
   fetchDefinition(text, text)
     .then(r=>{ defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`; positionPopup(state.lastClick.x, state.lastClick.y); })
     .catch(err=>{ defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span><div class="src">可点下方链接或「AI 讲解」</div>`; });
 }
 function hidePopup(){ $('#popup').classList.add('hidden'); }
-
-/* ================= 音调演示 ================= */
-function openPitchDemo(){
-  const groups = [
-    { word: '箸', reading: 'はし', pitch: 1, meaning: '筷子' },
-    { word: '橋', reading: 'はし', pitch: 2, meaning: '桥' },
-    { word: '端', reading: 'はし', pitch: 0, meaning: '边缘' },
-    { word: '雨', reading: 'あめ', pitch: 1, meaning: '雨' },
-    { word: '飴', reading: 'あめ', pitch: 0, meaning: '糖果' },
-    { word: '花', reading: 'はな', pitch: 2, meaning: '花' },
-    { word: '鼻', reading: 'はな', pitch: 0, meaning: '鼻子' },
-    { word: '猫', reading: 'ねこ', pitch: 1, meaning: '猫' },
-    { word: '名前', reading: 'なまえ', pitch: 0, meaning: '名字' },
-  ];
-  const html = groups.map(g => {
-    const moras = splitMora(g.reading);
-    const hl = pitchToHL(g.pitch, moras.length);
-    const { mark, name } = pitchLabel(g.pitch);
-    return `
-      <div class="demo-item">
-        <div class="demo-title">
-          <b>${escapeHtml(g.word)}</b>（${escapeHtml(g.reading)}） · ${escapeHtml(g.meaning)}
-          <span style="margin-left:8px;color:#e53935;font-weight:600">${mark} ${name}</span>
-        </div>
-        ${renderPitchChart(moras, hl, g.pitch)}
-      </div>
-    `;
-  }).join('');
-
-  openModal(`
-    <div class="modal-head"><h2>音调图演示</h2><button class="close-btn" data-close>✕</button></div>
-    <div class="modal-body">
-      <p class="hint" style="margin-bottom:16px">
-        红线起伏表示音高：<b>线在上方＝高音，线在下方＝低音</b>。
-        同一读音、不同音调意思完全不同。粗体假名是音调核，此后音高下降。
-      </p>
-      ${html}
-      <p class="hint" style="margin-top:16px;text-align:center">
-        数据来自内置音调表。查词时优先用内置表，其次读本地 OJAD 缓存。
-      </p>
-    </div>
-  `);
-  $('#modalBox [data-close]').onclick=closeModal;
-}
 
 /* ================= 生词本 ================= */
 function addToVocab(tokIdx){
@@ -1423,7 +1364,6 @@ function openLoadModal(){
     };
   });
   $('#modalBox [data-close]').onclick=closeModal;
-
   const drop = $('#fileDrop');
   const input = $('#fileInput');
   const info = $('#fileInfo');
@@ -1460,7 +1400,6 @@ function openLoadModal(){
     const f = e.dataTransfer.files && e.dataTransfer.files[0];
     if(f) handleFile(f);
   };
-
   $('#btnSample').onclick=()=>{ $('#pasteArea').value=SAMPLE; };
   $('#btnParse').onclick=()=>{
     const raw=$('#pasteArea').value.trim();
@@ -1504,13 +1443,14 @@ function openSettingsModal(){
 
       <div class="section-title">音调与词典</div>
       <div class="setting-row" style="gap:8px">
-        <button id="btnPitchDemo" style="flex:0 0 auto">音调演示</button>
         <button id="btnOjadClear" style="flex:0 0 auto">清空音调缓存</button>
-      </div>
-      <div class="setting-row" style="gap:8px">
         <button id="btnDictStatus" style="flex:0 0 auto">显示词典状态</button>
         <button id="btnDictReset" style="flex:0 0 auto">清空词典缓存</button>
       </div>
+      <p class="hint" style="margin-top:4px">
+        音调数据来自 OJAD 官方 API。查询结果会缓存在本地，同一词不会重复请求。
+        如果某词的音调图未显示，可能是 OJAD 未收录或 API 暂时不可达，不影响释义和 AI 讲解。
+      </p>
 
       <div class="row-btns" style="margin-top:18px">
         <button id="btnSaveSettings" class="primary">保存设置</button>
@@ -1519,7 +1459,6 @@ function openSettingsModal(){
     </div>
   `);
   $('#modalBox [data-close]').onclick=closeModal;
-
   const voiceSel = $('#setVoice');
   function fillVoices(){
     const vs = (typeof speechSynthesis!=='undefined') ? speechSynthesis.getVoices().filter(v=>/^ja/i.test(v.lang)) : [];
@@ -1544,11 +1483,9 @@ function openSettingsModal(){
   if(typeof speechSynthesis!=='undefined'){
     speechSynthesis.addEventListener?.('voiceschanged', fillVoices);
   }
-
   $('#setFontSize').oninput=e=>{ $('#valFontSize').textContent=e.target.value+'px'; settings.fontSize=Number(e.target.value); applySettings(); };
   $('#setLineHeight').oninput=e=>{ $('#valLineHeight').textContent=e.target.value; settings.lineHeight=Number(e.target.value); applySettings(); };
   $('#setRuby').onchange=e=>{ settings.ruby=e.target.checked; applySettings(); };
-
   function bindSeg(sel, current, onChange){
     $$(sel+' button').forEach(btn=>{
       btn.classList.toggle('active', btn.dataset.v===current);
@@ -1558,10 +1495,8 @@ function openSettingsModal(){
   bindSeg('#segFont', s.fontFamily, v=>settings.fontFamily=v);
   bindSeg('#segTheme', s.theme, v=>settings.theme=v);
   bindSeg('#segDir', s.vertical?'v':'h', v=>settings.vertical=v==='v');
-
   $('#setRate').oninput=e=>{ $('#valRate').textContent=e.target.value+'×'; };
   $('#setPitch').oninput=e=>{ $('#valPitch').textContent=e.target.value; };
-
   $('#btnAiTest').onclick=async()=>{
     const out = $('#aiTestResult');
     const key = $('#setApiKey').value.trim();
@@ -1589,10 +1524,7 @@ function openSettingsModal(){
       out.textContent = '失败：' + e.message + '（若 CORS 报错，需让服务端开启跨域头）';
     }
   };
-
-  $('#btnPitchDemo').onclick=()=>{ closeModal(); openPitchDemo(); };
   $('#btnOjadClear').onclick=()=>{ localStorage.removeItem(OJAD_CACHE_KEY); toast('音调缓存已清空'); };
-
   $('#btnDictStatus').onclick=()=>{
     if(state.dictReady){ showDictBanner('success', '<b>离线词典已就绪</b>，' + (state.zhGloss?.size ? `中文补充 ${state.zhGloss.size} 词条` : '未加载中文补充')); }
     else if(state.dictFailed){ showDictBanner('error', '<b>离线词典加载失败</b>，点「诊断」查看详情。'); }
@@ -1604,7 +1536,6 @@ function openSettingsModal(){
     if(!confirm('清空词典缓存并重新下载？'))return;
     closeModal(); await retryDict();
   };
-
   $('#btnSaveSettings').onclick=()=>{
     settings.rate=Number($('#setRate').value);
     settings.pitch=Number($('#setPitch').value);
@@ -1630,7 +1561,6 @@ $('#btnSpeak').onclick=startSpeak;
 $('#btnPause').onclick=pauseSpeak;
 $('#btnStop').onclick=stopSpeak;
 $('#btnSampleEmpty').onclick=()=>renderArticle(SAMPLE);
-
 $('#readerContent').addEventListener('click',e=>{
   const selText = (window.getSelection()?.toString()||'').trim();
   if(selText) return;
@@ -1664,7 +1594,7 @@ document.addEventListener('keydown',e=>{
 
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
-console.log('[日语阅读器] 已就绪。含内置音调表、Wiktionary 直连、朗读暂停。');
+console.log('[日语阅读器] 已就绪。音调数据来自 OJAD 官方 API。');
 </script>
 </body>
 </html>
