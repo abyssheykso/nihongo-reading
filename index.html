@@ -83,37 +83,14 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* ============ 音调图（Kanjium 本地数据） ============ */
-.popup-pitch {
-  padding:8px 10px 6px;
-  background:var(--bg);
-  border-radius:8px;
-  margin-bottom:8px;
-  border-left:3px solid #e53935;
-}
-.pitch-label {
-  font-size:10px;
-  color:var(--fg-dim);
-  margin-bottom:2px;
-  display:flex;
-  align-items:center;
-  gap:6px;
-  flex-wrap:wrap;
-}
+/* 音调图 */
+.popup-pitch { padding:8px 10px 6px; background:var(--bg); border-radius:8px; margin-bottom:8px; border-left:3px solid #e53935; }
+.pitch-label { font-size:10px; color:var(--fg-dim); margin-bottom:2px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .pitch-label b { color:#e53935; font-weight:700; font-size:12px; }
 .pitch-chart { text-align:center; }
 .pitch-kana { display:inline-flex; }
-.pitch-kana .mora {
-  display:inline-block;
-  width:22px;
-  text-align:center;
-  font-size:15px;
-  font-family:"Hiragino Sans","Noto Sans JP",sans-serif;
-  color:var(--fg);
-  line-height:1.15;
-}
+.pitch-kana .mora { display:inline-block; width:22px; text-align:center; font-size:15px; font-family:"Hiragino Sans","Noto Sans JP",sans-serif; color:var(--fg); line-height:1.15; }
 .pitch-kana .mora.accent-drop { font-weight:700; }
-.pitch-note { font-size:10px; color:var(--fg-dim); margin-top:2px; text-align:center; }
 .pitch-chart svg { display:block; margin:0 auto; }
 
 .popup-actions { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
@@ -122,12 +99,19 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-links a { font-size:12px; color:var(--accent); text-decoration:none; padding:3px 8px; border:1px solid var(--border); border-radius:8px; }
 .popup-links a:hover { background:var(--bg); }
 
-.popup-ai { margin-top:10px; padding:10px 12px; background:var(--bg); border-radius:8px; font-size:13px; line-height:1.8; max-height:380px; overflow-y:auto; }
-.popup-ai .ai-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; font-size:12px; color:var(--fg-dim); }
-.popup-ai .ai-header button { font-size:12px; padding:2px 8px; }
-.popup-ai .ai-loading { color:var(--fg-dim); font-style:italic; }
-.popup-ai .ai-error { color:#d9534f; }
-.popup-ai b { color:var(--accent); font-weight:700; }
+/* AI 讲解 / 句子解析共用 */
+.popup-ai, .popup-sent {
+  margin-top:10px; padding:10px 12px; background:var(--bg); border-radius:8px;
+  font-size:13px; line-height:1.8; max-height:420px; overflow-y:auto;
+}
+.popup-ai .ai-header, .popup-sent .sent-header {
+  display:flex; align-items:center; justify-content:space-between;
+  margin-bottom:8px; font-size:12px; color:var(--fg-dim);
+}
+.popup-ai .ai-header button, .popup-sent .sent-header button { font-size:12px; padding:2px 8px; }
+.popup-ai .ai-loading, .popup-sent .sent-loading { color:var(--fg-dim); font-style:italic; }
+.popup-ai .ai-error, .popup-sent .sent-error { color:#d9534f; }
+.popup-ai b, .popup-sent b { color:var(--accent); font-weight:700; }
 
 .modal { position:fixed; inset:0; z-index:2000; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; padding:20px; }
 .modal-box { width:100%; max-width:600px; max-height:88vh; overflow-y:auto; background:var(--bg-elev); border-radius:16px; box-shadow:var(--shadow); animation:popIn .16s ease-out; }
@@ -296,9 +280,14 @@ function getAiCache(){ try{ return JSON.parse(localStorage.getItem(AI_CACHE_KEY)
 function saveAiCache(c){ try{ localStorage.setItem(AI_CACHE_KEY, JSON.stringify(c)); }catch{} }
 function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,40); }
 
-/* ================= Kanjium 音调数据（本地解析） ================= */
-const KANJIUM_PITCH = new Map();
+/* ================= 句子解析缓存（翻译 + 语法） ================= */
+const SENT_CACHE_KEY = 'jp_reader_sent_cache_v2';
+function getSentCache(){ try{ return JSON.parse(localStorage.getItem(SENT_CACHE_KEY)||'{}'); }catch{ return {}; } }
+function saveSentCache(c){ try{ localStorage.setItem(SENT_CACHE_KEY, JSON.stringify(c)); }catch{} }
+function sentCacheKey(sentence){ return String(sentence||'').trim().slice(0, 80); }
 
+/* ================= Kanjium 音调数据 ================= */
+const KANJIUM_PITCH = new Map();
 async function loadKanjiumPitch(){
   setStatus('加载 Kanjium 音调数据…');
   try{
@@ -328,7 +317,6 @@ async function loadKanjiumPitch(){
     setStatus('音调数据加载失败');
   }
 }
-
 function fetchKanjiumPitch(word, reading){
   const w = String(word||'').trim();
   const r = String(reading||'').trim();
@@ -709,7 +697,6 @@ async function fetchLocalDefinition(word, surface){
 /* ================= 在线词典 ================= */
 const PROXY = 'https://api.allorigins.win/get?url=';
 
-/** Wiktionary 官方 REST API，支持 CORS，直连较快 */
 async function fetchWiktionary(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 5000);
@@ -735,7 +722,6 @@ async function fetchWiktionary(word){
   }
 }
 
-/** Jisho API（基于 JMdict，质量高），必须走代理 */
 async function fetchJishoViaProxy(word){
   const target = `https://jisho.org/api/v1/search/words?keyword=${encodeURIComponent(word)}`;
   const controller = new AbortController();
@@ -757,7 +743,6 @@ async function fetchJishoViaProxy(word){
   }
 }
 
-/** Jotoba API（存在已知 CORS 问题，直连多半失败，作为可选兜底） */
 async function fetchJotoba(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 4000);
@@ -779,7 +764,6 @@ async function fetchJotoba(word){
   }
 }
 
-/** Google 翻译（经代理，最后兜底） */
 async function fetchGoogleTranslate(word){
   const controller = new AbortController();
   const timer = setTimeout(()=>controller.abort(), 8000);
@@ -800,33 +784,21 @@ async function fetchGoogleTranslate(word){
   }
 }
 
-/**
- * 级联查词：
- *   本地 JMdict → Wiktionary → Jisho(代理) → Jotoba → Google(代理) → 本地再试
- * 本地离线词典仍在下载中时，中途插入一次本地重试，避免无谓等待。
- */
 async function fetchDefinition(word, surface){
-  // 1. 本地离线词典
   if(state.dictReady){
     try{
       const local = await fetchLocalDefinition(word, surface);
       if(local && local.text) return local;
     }catch(e){}
   }
-
-  // 2. Wiktionary 直连
   try{
     const w = await fetchWiktionary(word);
     if(w && w.text) return w;
   }catch(e){}
-
-  // 3. Jisho（经代理）
   try{
     const j = await fetchJishoViaProxy(word);
     if(j && j.text) return j;
   }catch(e){}
-
-  // 若离线词典还在下载中，先试试本地是否已就绪，再决定是否继续在线
   if(state.dictPromise && !state.dictReady){
     try{
       const l = await fetchLocalDefinition(word, surface);
@@ -834,29 +806,22 @@ async function fetchDefinition(word, surface){
     }catch(e){}
     throw new Error('离线词典下载中，在线查询也未命中，请稍后再试');
   }
-
-  // 4. Jotoba（可选，多半因 CORS 失败）
   try{
     const jo = await fetchJotoba(word);
     if(jo && jo.text) return jo;
   }catch(e){}
-
-  // 5. Google 翻译（代理兜底）
   try{
     const t = await fetchGoogleTranslate(word);
     if(t) return { text: t, source: 'Google 翻译（兜底）' };
   }catch(e){}
-
-  // 6. 再试一次本地（用户可能刚重试成功）
   try{
     const l = await fetchLocalDefinition(word, surface);
     if(l && l.text) return l;
   }catch(e){}
-
   throw new Error('本地词典和所有在线词典源均未返回释义');
 }
 
-/* ================= 音调：Kanjium 本地查询 + 渲染 ================= */
+/* ================= 音调 ================= */
 function splitMora(kana){
   const small = 'ゃゅょぁぃぅぇぉゎャュョァィゥェォヮ';
   const moras = [];
@@ -892,36 +857,30 @@ function pitchLabel(pitch){
   const mark = marks[pitch-2] || String(pitch);
   return { mark, name: '中高型' };
 }
-
 function renderPitchChart(moras, hlSequence, pitchType){
   const W = 22;
   const HIGH_Y = 4;
   const LOW_Y = 16;
   const H = 22;
   const R = 2.5;
-
   const points = hlSequence.map((hl, i) => {
     const x = i * W + W/2;
     const y = hl === 'h' ? HIGH_Y : LOW_Y;
     return `${x},${y}`;
   }).join(' ');
-
   const dots = hlSequence.map((hl, i) => {
     const cx = i * W + W/2;
     const cy = hl === 'h' ? HIGH_Y : LOW_Y;
     return `<circle cx="${cx}" cy="${cy}" r="${R}" fill="#e53935"/>`;
   }).join('');
-
   let accentDropIdx = -1;
   if (pitchType === 1) accentDropIdx = 0;
   else if (pitchType > 1) accentDropIdx = pitchType - 1;
-
   let kanaHtml = '';
   moras.forEach((m, i) => {
     const dropCls = (i === accentDropIdx) ? ' accent-drop' : '';
     kanaHtml += `<span class="mora${dropCls}">${escapeHtml(m)}</span>`;
   });
-
   return `
     <div class="pitch-chart">
       <div class="pitch-kana">${kanaHtml}</div>
@@ -933,22 +892,17 @@ function renderPitchChart(moras, hlSequence, pitchType){
     </div>
   `;
 }
-
 async function tryRenderPitch(tok, pitchEl){
   if (!pitchEl) return;
   const reading = tok.reading || '';
   const query = tok.basic || tok.surface;
   if (!reading || !query) return;
-
   const moras = splitMora(reading);
   if (!moras.length) return;
-
   const result = fetchKanjiumPitch(query, reading);
   if (!result || result.pitch === null || result.pitch === undefined) return;
-
   const hl = pitchToHL(result.pitch, moras.length);
   if (!hl) return;
-
   const { mark, name } = pitchLabel(result.pitch);
   pitchEl.innerHTML = `
     <div class="pitch-label">
@@ -961,7 +915,7 @@ async function tryRenderPitch(tok, pitchEl){
   positionPopup(state.lastClick.x, state.lastClick.y);
 }
 
-/* ================= AI 讲解 ================= */
+/* ================= AI：API 基础 ================= */
 function normalizeApiEndpoint(base){
   let b = String(base||'').trim();
   if(!b) return '';
@@ -971,6 +925,29 @@ function normalizeApiEndpoint(base){
 }
 function isAiConfigured(){ return !!(settings.apiKey && settings.apiBase && settings.apiModel); }
 
+async function callAiApi(messages, opts={}){
+  if(!isAiConfigured()) throw new Error('请先在设置中填写 API Key、Base URL 和模型');
+  const endpoint = normalizeApiEndpoint(settings.apiBase);
+  const resp = await fetch(endpoint, {
+    method:'POST',
+    headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ' + settings.apiKey },
+    body: JSON.stringify({
+      model: settings.apiModel,
+      messages,
+      temperature: opts.temperature ?? 0.4
+    })
+  });
+  if(!resp.ok){
+    const errText = await resp.text();
+    throw new Error('HTTP '+resp.status+'：'+errText.slice(0,300));
+  }
+  const data = await resp.json();
+  const content = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
+  if(!content || !content.trim()) throw new Error('API 返回为空');
+  return content;
+}
+
+/* ================= AI 讲解 ================= */
 async function runAiExplain(tok, onUpdate, opts={}){
   const force = !!opts.force;
   const key = aiCacheKey(tok.basic || tok.surface, state.sentences[tok.sentIdx]?.text || '');
@@ -979,90 +956,118 @@ async function runAiExplain(tok, onUpdate, opts={}){
     if(cache[key]){ onUpdate({ status:'done', html: renderMarkdown(cache[key]) }); return; }
   }
   if(!isAiConfigured()){
-    onUpdate({ status:'error', html:'请先在「⚙ 设置 → AI 讲解」中填写 API Key、Base URL 和模型。' });
+    onUpdate({ status:'error', html:'请先在「⚙ 设置 → AI」中填写 API Key、Base URL 和模型。' });
     return;
   }
-  onUpdate({ status:'loading', html:'<span class="ai-loading">正在生成讲解…（首次调用可能需要几秒）</span>' });
+  onUpdate({ status:'loading', html:'<span class="ai-loading">正在生成讲解…</span>' });
 
   const sentence = state.sentences[tok.sentIdx]?.text || '';
   const surface = tok.surface || '';
   const reading = tok.reading || '';
   const basic = tok.basic || surface;
   const posStr = [tok.pos, tok.posDetail].filter(Boolean).join(' · ');
-
   let existingDef = '';
   try{ const l = await fetchLocalDefinition(basic, surface); if(l?.text) existingDef = l.text; }catch(e){}
-
   let pitchInfo = '';
   try{
     const p = fetchKanjiumPitch(basic, reading);
-    if (p && p.pitch !== null && p.pitch !== undefined) pitchInfo = String(p.pitch);
+    if (p && p.pitch != null) pitchInfo = String(p.pitch);
   }catch(e){}
 
   const prompt = `你是一位资深日语教练，正在帮助一位中级学习者（JLPT N3 水平）深入掌握一个单词。请用**简体中文**，针对下面这个词在给定句子中的用法，给出**结构化、有深度**的讲解，**总字数 450–550 字**。
 
 【词语信息】
-- 原词（页面表记）：${surface}
-- 读音（假名）：${reading || '（无）'}
+- 原词：${surface}
+- 读音：${reading || '（无）'}
 - 词性：${posStr || '（无）'}
 - 词典形：${basic}
 - 活用类型：${tok.conjType || '无'}
 - 活用形：${tok.conjForm || '无'}
 - 原句：${sentence}
 - 参考释义：${existingDef || '无'}
-- Kanjium 音调（词典形）：${pitchInfo || '未获取到，请凭知识库判断'}
+- Kanjium 音调：${pitchInfo || '未获取到，请凭知识库判断'}
 
-请严格按以下 6 个板块输出，用「**1. 标题**」这种形式作为小标题，每个板块 2–4 句话，不要长篇大论：
+请严格按以下 6 个板块输出，用「**1. 标题**」这种形式作为小标题：
 
 **1. 核心释义与语境**
-用一句话概括该词在原句中的最贴切含义，再补一句说明语感（正式/口语、积极/消极、客观/主观等）。
+一句话概括该词在原句中的最贴切含义，再补一句说明语感。
 
 **2. 音调与发音**
-先给出词典形的标准音调（用 ① ⓪ ② 这类数字表示，并一句话说明含义，如「①型＝首拍高、后续下降」）。然后说明**在这个句子中**，由于前后接续，该词的音调是否发生变化（例如：后续助词「が」是否保持高音、有无连浊或音调核移动）。如果确实没变化，也要明确说「此句中保持词典形音调」。
+先给出词典形标准音调（① ⓪ ② 等），再说明本句中音调是否变化。
 
 **3. 语法与活用**
-- 若为活用形，写出从「${basic}」到当前形式的**完整变化路径**（例如：五段「書く」→ 连用形「書き」）。
-- 说明它在本句中的句法功能（修饰名词 / 构成条件句 / 作谓语等）。
-- 判断是否敬语，标明类型（尊敬 / 谦让 / 郑重）和适用场合。
+活用路径、句法功能、敬语判断。
 
 **4. 表达与搭配**
-给出 1–2 个与本词高度相关的高频搭配或固定表达，每个配一句简短例句和中文翻译，方便直接套用。
+1–2 个高频搭配 + 例句。
 
 **5. 记忆技巧**
-基于词根、意象、谐音或场景联想，给出一个**具体、好记**的方法。若有近义词，用一句话点明核心区别。
+词根、意象、谐音等记忆法。
 
 **6. 即时自测**
-出一道小题（填空 / 判断音调正误 / 选择敬语形式），下方直接附答案和解析。
+一道小题 + 答案和解析。
 
-要求：信息准确，不确定的内容明确写「不确定」。不要复述上面已给出的信息，只做增量讲解。`;
+要求：信息准确，不确定写「不确定」。不要复述已给出的信息。`;
 
   try{
-    const endpoint = normalizeApiEndpoint(settings.apiBase);
-    const resp = await fetch(endpoint, {
-      method:'POST',
-      headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer ' + settings.apiKey },
-      body: JSON.stringify({
-        model: settings.apiModel,
-        messages: [
-          { role:'system', content:'你是一位日语教学助手，回答使用简体中文，分点简洁，避免空话。' },
-          { role:'user', content: prompt }
-        ],
-        temperature: 0.4
-      })
-    });
-    if(!resp.ok){
-      const errText = await resp.text();
-      throw new Error('HTTP '+resp.status+'：'+errText.slice(0,300));
-    }
-    const data = await resp.json();
-    const content = data?.choices?.[0]?.message?.content || data?.choices?.[0]?.text || '';
-    if(!content || !content.trim()) throw new Error('API 返回为空');
+    const content = await callAiApi([
+      { role:'system', content:'你是一位日语教学助手，回答使用简体中文，分点简洁。' },
+      { role:'user', content: prompt }
+    ]);
     const cache = getAiCache();
     cache[key] = content;
     saveAiCache(cache);
     onUpdate({ status:'done', html: renderMarkdown(content) });
   }catch(err){
-    onUpdate({ status:'error', html:'AI 讲解失败：'+escapeHtml(err.message)+'<br><span style="font-size:12px;color:var(--fg-dim)">可能原因：API Key 无效 / Base URL 错误 / 该接口未开启 CORS。</span>' });
+    onUpdate({ status:'error', html:'AI 讲解失败：'+escapeHtml(err.message) });
+  }
+}
+
+/* ================= AI 句子解析（翻译 + 语法） ================= */
+async function runAiSentenceAnalysis(sentence, onUpdate, opts={}){
+  const force = !!opts.force;
+  const key = sentCacheKey(sentence);
+  if(!force){
+    const cache = getSentCache();
+    if(cache[key]){ onUpdate({ status:'done', html: renderMarkdown(cache[key]) }); return; }
+  }
+  if(!isAiConfigured()){
+    onUpdate({ status:'error', html:'请先在「⚙ 设置 → AI」中填写 API Key、Base URL 和模型。' });
+    return;
+  }
+  onUpdate({ status:'loading', html:'<span class="sent-loading">正在解析句子…</span>' });
+
+  const prompt = `请对下面这句日语做「翻译 + 语法」双重解析，用**简体中文**，总字数 400–500 字。
+
+日语原句：${sentence}
+
+请严格按以下 4 个板块输出，用「**1. 标题**」形式作为小标题，每板块 2–4 句话：
+
+**1. 中文翻译**
+先给流畅意译（不要逐词直译）。如果句中有敬语（尊敬/谦让/郑重），在译文后用括号注明语气与场合。
+
+**2. 句子结构**
+用「主语｜谓语｜宾语｜修饰语」的标签简要拆出主干（例如：主语：吾輩は／谓语：見た／宾语：人間というものを），并说明修饰关系（哪个成分修饰哪个，用箭头或缩进表示）。
+
+**3. 关键语法点**
+列出本句中 2–3 个值得注意的语法现象，每个一句话说明。例如：助词「は」的主题提示、「という」的引用/同位、「～た」的过去助动词、活用形的语法功能等。不要罗列整句每一个助词，只挑对理解有帮助的。
+
+**4. 惯用与文化**
+如果句中有惯用语、成语、拟声拟态词或文化背景，一句话说明；没有则写「本句无特殊惯用表达」。
+
+要求：翻译自然、结构清晰、语法解释准确。不确定的内容明确写「不确定」。`;
+
+  try{
+    const content = await callAiApi([
+      { role:'system', content:'你是日语翻译与语法教学助手，输出简体中文，简洁准确。' },
+      { role:'user', content: prompt }
+    ], { temperature: 0.3 });
+    const cache = getSentCache();
+    cache[key] = content;
+    saveSentCache(cache);
+    onUpdate({ status:'done', html: renderMarkdown(content) });
+  }catch(err){
+    onUpdate({ status:'error', html:'句子解析失败：'+escapeHtml(err.message) });
   }
 }
 
@@ -1233,7 +1238,7 @@ function positionPopup(x,y){
   top=Math.max(pad,Math.min(top,innerHeight-(rect.height||0)-pad));
   p.style.left=left+'px'; p.style.top=top+'px';
 }
-function buildPopupHtml({ main, reading, metaTags }){
+function buildPopupHtml({ main, reading, metaTags, showSent }){
   return `
     <div class="popup-head">
       <div><span class="word-main">${escapeHtml(main)}</span>
@@ -1246,9 +1251,11 @@ function buildPopupHtml({ main, reading, metaTags }){
     <div class="popup-actions">
       <button data-act="speak">🔊 发音</button>
       <button data-act="ai">🤖 AI 讲解</button>
+      ${showSent ? '<button data-act="sent">📄 句子解析</button>' : ''}
       <button data-act="add">⭐ 加入生词本</button>
     </div>
     <div class="popup-ai hidden" id="popupAi"></div>
+    ${showSent ? '<div class="popup-sent hidden" id="popupSent"></div>' : ''}
     <div class="popup-links">
       <a href="https://cjjc.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日中</a>
       <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日日</a>
@@ -1259,6 +1266,7 @@ function buildPopupHtml({ main, reading, metaTags }){
     </div>
   `;
 }
+
 function attachAiHandler({ tok, aiEl, aiBtn }){
   aiBtn.onclick = async ()=>{
     aiEl.classList.remove('hidden');
@@ -1285,6 +1293,34 @@ function attachAiHandler({ tok, aiEl, aiBtn }){
     await runAiExplain(tok, render);
   };
 }
+
+function attachSentHandler({ sentence, sentEl, sentBtn }){
+  sentBtn.onclick = async ()=>{
+    sentEl.classList.remove('hidden');
+    const render = ({status, html})=>{
+      if(status === 'loading'){
+        sentEl.innerHTML = `<div class="sent-header"><span>📄 句子解析</span></div><div>${html}</div>`;
+        sentBtn.disabled = true; sentBtn.textContent = '⏳ 解析中…';
+      } else {
+        sentEl.innerHTML = `
+          <div class="sent-header">
+            <span>📄 句子解析</span>
+            <button data-act="sent-refresh" title="重新解析">🔄 重新解析</button>
+          </div>
+          <div>${html}</div>
+        `;
+        sentBtn.disabled = false; sentBtn.textContent = '📄 句子解析';
+        const r = sentEl.querySelector('[data-act="sent-refresh"]');
+        if(r){
+          r.onclick = async ()=>{ r.disabled=true; r.textContent='解析中…'; await runAiSentenceAnalysis(sentence, render, { force:true }); };
+        }
+      }
+      positionPopup(state.lastClick.x, state.lastClick.y);
+    };
+    await runAiSentenceAnalysis(sentence, render);
+  };
+}
+
 function showPopup(tokIdx,x,y){
   const tok=state.allTokens[tokIdx]; if(!tok)return;
   state.lastClick={x,y};
@@ -1292,13 +1328,28 @@ function showPopup(tokIdx,x,y){
   const posStr=[tok.pos,tok.posDetail].filter(Boolean).join(' · ');
   const isConj = tok.basic && tok.basic!==tok.surface;
   const query = tok.basic || tok.surface;
+  const sentence = state.sentences[tok.sentIdx]?.text || '';
+  const showSent = !!sentence && tok.sentIdx >= 0;
   const tags = (posStr?`<span class="tag">${escapeHtml(posStr)}</span>`:'') +
                (isConj?`<span class="tag">词典形：${escapeHtml(tok.basic)}</span>`:'');
-  popup.innerHTML = buildPopupHtml({ main: tok.surface, reading: tok.reading!==tok.surface?tok.reading:'', metaTags: tags });
+
+  popup.innerHTML = buildPopupHtml({
+    main: tok.surface,
+    reading: tok.reading!==tok.surface?tok.reading:'',
+    metaTags: tags,
+    showSent
+  });
   popup.querySelector('.popup-close').onclick=hidePopup;
   popup.querySelector('[data-act="speak"]').onclick=()=>speakWord(query);
   popup.querySelector('[data-act="add"]').onclick=()=>addToVocab(tokIdx);
   attachAiHandler({ tok, aiEl: popup.querySelector('#popupAi'), aiBtn: popup.querySelector('[data-act="ai"]') });
+  if(showSent){
+    attachSentHandler({
+      sentence,
+      sentEl: popup.querySelector('#popupSent'),
+      sentBtn: popup.querySelector('[data-act="sent"]')
+    });
+  }
   popup.classList.remove('hidden');
   positionPopup(x,y);
   tryRenderPitch(tok, popup.querySelector('#popupPitch'));
@@ -1314,13 +1365,14 @@ function showPopup(tokIdx,x,y){
       defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span><div class="src">可点下方链接或「AI 讲解」</div>`;
     });
 }
+
 function showPopupByText(rawText, x, y){
   const text = String(rawText||'').trim();
   if(!text) return;
   state.lastClick={x,y};
   const popup=$('#popup');
   const tmpTok = { surface:text, reading:'', pos:'', posDetail:'', basic:text, conjType:'', conjForm:'', sentIdx:-1 };
-  popup.innerHTML = buildPopupHtml({ main: text, reading:'', metaTags: '<span class="tag">划选</span>' });
+  popup.innerHTML = buildPopupHtml({ main: text, reading:'', metaTags: '<span class="tag">划选</span>', showSent: false });
   popup.querySelector('.popup-close').onclick=hidePopup;
   popup.querySelector('[data-act="speak"]').onclick=()=>speakWord(text);
   popup.querySelector('[data-act="add"]').onclick=()=>{
@@ -1486,7 +1538,7 @@ function openSettingsModal(){
       <div class="setting-row"><label>语速</label><input type="range" id="setRate" min="0.5" max="2" step="0.05" value="${s.rate}"><span class="val" id="valRate">${s.rate}×</span></div>
       <div class="setting-row"><label>音调</label><input type="range" id="setPitch" min="0.5" max="2" step="0.05" value="${s.pitch}"><span class="val" id="valPitch">${s.pitch}</span></div>
 
-      <div class="section-title">AI 讲解（OpenAI 兼容接口）</div>
+      <div class="section-title">AI（OpenAI 兼容接口）</div>
       <div class="setting-row"><label>API Key</label><input type="password" id="setApiKey" value="${escapeHtml(s.apiKey||'')}" placeholder="sk-... 或中转 Key"></div>
       <div class="setting-row"><label>Base URL</label><input type="text" id="setApiBase" value="${escapeHtml(s.apiBase||'')}" placeholder="https://api.openai.com/v1"></div>
       <div class="setting-row"><label>模型</label><input type="text" id="setApiModel" value="${escapeHtml(s.apiModel||'')}" placeholder="gpt-4o-mini"></div>
@@ -1495,9 +1547,8 @@ function openSettingsModal(){
         <span id="aiTestResult" style="font-size:12px;color:var(--fg-dim)"></span>
       </div>
       <p class="hint" style="margin-top:4px">
-        · Base URL 通常填到 <code>/v1</code>；已带 <code>/chat/completions</code> 也能识别。<br>
-        · 中转服务若不允许浏览器直连（CORS 报错），需让服务端开启跨域头。<br>
-        · 讲解结果按词 + 句子缓存，同一句重复点击不会再次调用。
+        · Base URL 通常填到 <code>/v1</code>。<br>
+        · AI 讲解与句子解析共用此配置，结果分别缓存，不会重复调用。
       </p>
 
       <div class="section-title">音调与词典</div>
@@ -1507,7 +1558,7 @@ function openSettingsModal(){
       </div>
       <p class="hint" style="margin-top:4px">
         音调数据来自 Kanjium 本地文件（<code>dict/accents.txt</code>）。
-        在线查词按 <b>Wiktionary → Jisho → Jotoba → Google 翻译</b> 级联尝试，哪一步先成功用哪一步。
+        在线查词按 <b>Wiktionary → Jisho → Jotoba → Google</b> 级联尝试。
       </p>
 
       <div class="row-btns" style="margin-top:18px">
@@ -1563,23 +1614,15 @@ function openSettingsModal(){
     if(!key || !base || !model){ out.style.color='#d9534f'; out.textContent='请先填完整 Key、Base、模型'; return; }
     out.style.color = 'var(--fg-dim)'; out.textContent = '测试中…';
     try{
-      const endpoint = normalizeApiEndpoint(base);
-      const resp = await fetch(endpoint, {
-        method:'POST',
-        headers:{ 'Content-Type':'application/json', 'Authorization':'Bearer '+key },
-        body: JSON.stringify({ model, messages:[{ role:'user', content:'用中文回答一个字：好' }], temperature:0, max_tokens:10 })
-      });
-      if(!resp.ok){
-        const errText = await resp.text();
-        throw new Error('HTTP '+resp.status+'：'+errText.slice(0,200));
-      }
-      const data = await resp.json();
-      const reply = data?.choices?.[0]?.message?.content || '';
+      const oldKey = settings.apiKey, oldBase = settings.apiBase, oldModel = settings.apiModel;
+      settings.apiKey = key; settings.apiBase = base; settings.apiModel = model;
+      const reply = await callAiApi([{ role:'user', content:'用中文回答一个字：好' }], { temperature:0 });
+      settings.apiKey = oldKey; settings.apiBase = oldBase; settings.apiModel = oldModel;
       out.style.color = '#0f5132';
       out.textContent = '连接成功 ✔ 回复：' + (reply || '（空）');
     }catch(e){
       out.style.color = '#842029';
-      out.textContent = '失败：' + e.message + '（若 CORS 报错，需让服务端开启跨域头）';
+      out.textContent = '失败：' + e.message;
     }
   };
   $('#btnDictStatus').onclick=()=>{
@@ -1652,7 +1695,7 @@ document.addEventListener('keydown',e=>{
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
 loadKanjiumPitch().catch(()=>{});
-console.log('[日语阅读器] 已就绪。在线查词级联：Wiktionary → Jisho → Jotoba → Google。');
+console.log('[日语阅读器] 已就绪。句子解析 = 翻译 + 语法。');
 </script>
 </body>
 </html>
