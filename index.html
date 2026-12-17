@@ -227,6 +227,37 @@ function renderMarkdown(text){
   return html;
 }
 
+/* ================= OCR 文本清理 ================= */
+/**
+ * 清理 OCR 文本：删除日文字符/标点之间的空格（OCR 常因排版在字符间插入空格）。
+ * 保留换行；保留英文/数字之间的空格；保留数字与日文之间的空格。
+ */
+function cleanOcrText(text){
+  if(!text) return '';
+  const JA = '\\u3040-\\u309F\\u30A0-\\u30FF\\u4E00-\\u9FFF々〆ヵヶ';
+  const PUNCT = '、。・，．！？「」『』（）【】〔〕…‥―－〜～';
+  const CH = `[${JA}${PUNCT}]`;
+
+  // 全角空格统一为半角
+  let t = String(text).replace(/\u3000/g, ' ');
+
+  // 反复删除「日文字符 + 空格 + 日文字符」中间的空格，直到稳定
+  // 循环是为了处理「あ い う」这种多点连续空格的情况
+  let prev;
+  do{
+    prev = t;
+    t = t.replace(new RegExp(`(${CH})[ \\t]+(${CH})`, 'g'), '$1$2');
+  }while(t !== prev);
+
+  // 清理每行首尾空白
+  t = t.split('\n').map(line => line.replace(/^\s+|\s+$/g, '')).join('\n');
+
+  // 连续空行压成一个
+  t = t.replace(/\n{3,}/g, '\n\n');
+
+  return t;
+}
+
 /* ================= 文本编码检测 ================= */
 async function readTextFileAuto(file){
   const buf = await file.arrayBuffer();
@@ -1143,17 +1174,14 @@ async function loadFromTwitter(url){
   if(!id) throw new Error('无法解析推特链接，请确认格式为 https://x.com/用户/status/数字ID');
 
   // v2 对话接口：返回推文、线程和排序后的回复
-  // ranking_mode 可选 likes（按点赞数）或 recency（按时间）
   const apiUrl = `https://api.fxtwitter.com/2/conversation/${id}?ranking_mode=likes`;
 
   setStatus('请求 fxtwitter v2 对话接口…');
 
-  // 通用请求头：部分情况下缺少 User-Agent 会被拦截
   const headers = { 'User-Agent': 'jp-reader/1.0' };
 
   let data;
   try{
-    // 先直连
     const controller = new AbortController();
     const timer = setTimeout(()=>controller.abort(), 12000);
     try{
@@ -1165,7 +1193,6 @@ async function loadFromTwitter(url){
     }
   }catch(e){
     console.warn('[fxtwitter v2] 直连失败，尝试代理', e);
-    // 直连失败走代理兜底
     try{
       const proxyUrl = PROXY + encodeURIComponent(apiUrl);
       const res = await fetch(proxyUrl, { headers });
@@ -1177,18 +1204,16 @@ async function loadFromTwitter(url){
     }
   }
 
-  // v2 响应必须检查 code 字段（HTTP 200 但 code !== 200 仍算失败）
   if(!data || data.code !== 200){
     throw new Error('fxtwitter 返回错误（code: ' + (data?.code ?? '未知') + '）');
   }
 
-  // v2 的响应结构：status（主推文）+ thread（串推后续）+ replies（回复列表）
   const status = data.status || data.tweet;
   if(!status) throw new Error('未获取到推文内容（可能推文已被删除或账号私密）');
 
   const lines = [];
 
-  // ---- 主推文 ----
+  // 主推文
   const author = status.author || {};
   const displayName = author.name || '';
   const screenName = author.screen_name || author.screenName || '';
@@ -1197,7 +1222,7 @@ async function loadFromTwitter(url){
   }
   if(status.text) lines.push(String(status.text).trim());
 
-  // ---- 串推后续（thread） ----
+  // 串推后续
   if(Array.isArray(data.thread) && data.thread.length){
     lines.push('');
     lines.push('—— 串推后续 ——');
@@ -1206,8 +1231,7 @@ async function loadFromTwitter(url){
     }
   }
 
-  // ---- 回复列表（replies） ----
-  // v2 的 replies 字段可能是数组，也可能是分页结构，做兼容处理
+  // 回复列表（按点赞数排序）
   const replies = Array.isArray(data.replies) ? data.replies : (data.replies?.items || []);
   if(replies.length){
     lines.push('');
@@ -1223,7 +1247,6 @@ async function loadFromTwitter(url){
       }
     }
   } else {
-    // 没有拿到回复时，保留提示（fxtwitter 可能只返回“精选”回复）
     const replyCount = status.replies || 0;
     if(replyCount > 0){
       lines.push('');
@@ -1231,7 +1254,6 @@ async function loadFromTwitter(url){
     }
   }
 
-  // 清理多余空行
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
@@ -1264,7 +1286,8 @@ async function ocrImage(file){
 
   try{
     const { data: { text } } = await worker.recognize(file);
-    return String(text || '').trim();
+    // 清理 OCR 空格（关键改动）
+    return cleanOcrText(String(text || '').trim());
   }finally{}
 }
 
@@ -1387,12 +1410,6 @@ function getSelectedTokenIndices(){
   return idxs;
 }
 
-/**
- * 根据划选的 token 列表构造一个虚拟 token：
- * - 0 个 token：用原始文本
- * - 1 个 token：保留该 token 的读音/词性，surface 用原始文本
- * - 2+ 个 token：合并 surface、reading、pos
- */
 function buildVirtualToken(rawText, tokIdxs){
   const toks = (tokIdxs||[]).map(i => state.allTokens[i]).filter(Boolean);
 
@@ -1418,7 +1435,6 @@ function buildVirtualToken(rawText, tokIdxs){
     };
   }
 
-  // 多 token 合并
   const surface = toks.map(t => t.surface).join('');
   const readingParts = toks.map(t => t.reading).filter(Boolean);
   const reading = readingParts.join('');
@@ -1580,10 +1596,6 @@ function showPopup(tokIdx,x,y){
     });
 }
 
-/**
- * 划选弹窗：把选区内的 token 合并为一个虚拟词，
- * 查词用合并后的 surface，句子解析用划选文本本身。
- */
 function showPopupByText(rawText, x, y, tokIdxs){
   const text = String(rawText||'').trim();
   if(!text) return;
@@ -1737,8 +1749,8 @@ function openLoadModal(){
 
       <div class="tab-panel hidden" data-panel="twitter">
         <p class="hint">
-          输入推文链接（<code>twitter.com</code> 或 <code>x.com</code>），通过 fxtwitter API 获取推文正文。
-          串推和引用推文会一并读取；<b>推文下方的回复列表无法通过公开 API 自动获取</b>，如需阅读回复，请截图后用「截图 OCR」。
+          输入推文链接（<code>twitter.com</code> 或 <code>x.com</code>），通过 fxtwitter v2 API 获取推文正文、串推后续和高赞回复。
+          如果某推文回复未返回，请截图后用「截图 OCR」。
         </p>
         <input type="url" id="twitterUrl" placeholder="https://x.com/username/status/1234567890" style="width:100%">
         <div class="row-btns">
@@ -1750,7 +1762,7 @@ function openLoadModal(){
       <div class="tab-panel hidden" data-panel="ocr">
         <p class="hint">
           上传或拖拽截图（PNG / JPG / WEBP），使用 Tesseract.js 在浏览器本地识别日语文字。
-          <b>首次识别需加载日语语言包（约 15 MB）</b>，之后会缓存复用。识别结果会直接进入阅读器，可继续查词、AI 讲解。
+          <b>首次识别需加载日语语言包（约 15 MB）</b>。识别结果会自动清理日文字符间的空格，再进入阅读器。
         </p>
         <div class="file-drop" id="ocrDrop">
           <div class="file-icon">📷</div>
@@ -1822,7 +1834,7 @@ function openLoadModal(){
     const tInfo = $('#twitterInfo');
     if(!url){ toast('请输入推特链接'); return; }
     tInfo.classList.remove('hidden');
-    tInfo.innerHTML = '正在请求 fxtwitter API…';
+    tInfo.innerHTML = '正在请求 fxtwitter v2 API…';
     try{
       const text = await loadFromTwitter(url);
       if(!text || !text.trim()) throw new Error('解析结果为空');
@@ -1854,7 +1866,7 @@ function openLoadModal(){
       const charCount = text.length;
       const lineCount = (text.match(/\n/g)||[]).length + 1;
       ocrInfo.innerHTML = `<b>${escapeHtml(file.name)}</b>（${fmtMB(file.size)}）<br>
-        识别到 <b>${charCount.toLocaleString()}</b> 字符 · ${lineCount.toLocaleString()} 行<br>
+        识别到 <b>${charCount.toLocaleString()}</b> 字符 · ${lineCount.toLocaleString()} 行（已清理字符间空格）<br>
         <span style="color:var(--fg-dim);font-size:12px">正在分词渲染，请稍候…</span>`;
       closeModal();
       toast('OCR 完成，正在渲染…', 1500);
@@ -2058,7 +2070,7 @@ document.addEventListener('keydown',e=>{
 /* ================= 启动 ================= */
 applySettings(); updateVocabCount();
 loadKanjiumPitch().catch(()=>{});
-console.log('[日语阅读器] 已就绪。划选支持多词合并 + 句子解析。');
+console.log('[日语阅读器] 已就绪。OCR 空格清理已启用；推文回复 v2 已接入。');
 </script>
 </body>
 </html>
