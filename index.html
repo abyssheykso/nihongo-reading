@@ -1126,87 +1126,113 @@ async function renderArticle(text){
   if(!state.dictFailed) initOfflineDict().catch(()=>{});
 }
 
-/* ================= 推特链接解析（fxtwitter API） ================= */
+/* ================= 推特链接解析（fxtwitter API v2） ================= */
 async function loadFromTwitter(url){
   const raw = String(url||'').trim();
   if(!raw) throw new Error('请输入推特链接');
 
-  let username = '', id = '';
-  let m = raw.match(/(?:twitter\.com|x\.com)\/([^\/?#]+)\/status\/(\d+)/);
+  // 解析推文 ID（v2 接口只需要 id，不需要用户名）
+  let id = '';
+  let m = raw.match(/(?:twitter\.com|x\.com|fxtwitter\.com|fixupx\.com)\/[^\/]+\/status\/(\d+)/);
   if(m){
-    username = m[1];
-    id = m[2];
+    id = m[1];
   } else {
     m = raw.match(/(?:twitter\.com|x\.com)\/i\/web\/status\/(\d+)/);
     if(m){ id = m[1]; }
   }
   if(!id) throw new Error('无法解析推特链接，请确认格式为 https://x.com/用户/status/数字ID');
 
-  const apiUrl = username
-    ? `https://api.fxtwitter.com/${encodeURIComponent(username)}/status/${id}`
-    : `https://api.fxtwitter.com/status/${id}`;
+  // v2 对话接口：返回推文、线程和排序后的回复
+  // ranking_mode 可选 likes（按点赞数）或 recency（按时间）
+  const apiUrl = `https://api.fxtwitter.com/2/conversation/${id}?ranking_mode=likes`;
 
-  setStatus('请求 fxtwitter…');
+  setStatus('请求 fxtwitter v2 对话接口…');
+
+  // 通用请求头：部分情况下缺少 User-Agent 会被拦截
+  const headers = { 'User-Agent': 'jp-reader/1.0' };
 
   let data;
   try{
+    // 先直连
     const controller = new AbortController();
-    const timer = setTimeout(()=>controller.abort(), 10000);
+    const timer = setTimeout(()=>controller.abort(), 12000);
     try{
-      const res = await fetch(apiUrl, { signal: controller.signal });
+      const res = await fetch(apiUrl, { headers, signal: controller.signal });
       if(!res.ok) throw new Error('HTTP ' + res.status);
       data = await res.json();
     }finally{
       clearTimeout(timer);
     }
   }catch(e){
-    console.warn('[fxtwitter] 直连失败，尝试代理', e);
+    console.warn('[fxtwitter v2] 直连失败，尝试代理', e);
+    // 直连失败走代理兜底
     try{
       const proxyUrl = PROXY + encodeURIComponent(apiUrl);
-      const res = await fetch(proxyUrl);
+      const res = await fetch(proxyUrl, { headers });
       if(!res.ok) throw new Error('代理 HTTP ' + res.status);
       const wrapper = await res.json();
       data = JSON.parse(wrapper.contents || '{}');
     }catch(e2){
-      throw new Error('fxtwitter 请求失败：' + e2.message);
+      throw new Error('fxtwitter v2 请求失败：' + e2.message);
     }
   }
 
-  if(!data || !data.tweet) throw new Error('未获取到推文内容（可能推文已被删除或账号私密）');
+  // v2 响应必须检查 code 字段（HTTP 200 但 code !== 200 仍算失败）
+  if(!data || data.code !== 200){
+    throw new Error('fxtwitter 返回错误（code: ' + (data?.code ?? '未知') + '）');
+  }
 
-  const tweet = data.tweet;
+  // v2 的响应结构：status（主推文）+ thread（串推后续）+ replies（回复列表）
+  const status = data.status || data.tweet;
+  if(!status) throw new Error('未获取到推文内容（可能推文已被删除或账号私密）');
+
   const lines = [];
 
-  const author = tweet.author || {};
+  // ---- 主推文 ----
+  const author = status.author || {};
   const displayName = author.name || '';
   const screenName = author.screen_name || author.screenName || '';
   if(displayName || screenName){
     lines.push(`【${displayName}${screenName ? ' @' + screenName : ''}】`);
   }
-  if(tweet.text) lines.push(String(tweet.text).trim());
+  if(status.text) lines.push(String(status.text).trim());
 
-  if(tweet.quote && tweet.quote.text){
-    lines.push('');
-    lines.push('—— 引用推文 ——');
-    const qAuthor = tweet.quote.author || {};
-    if(qAuthor.name) lines.push(`【${qAuthor.name}】`);
-    lines.push(String(tweet.quote.text).trim());
-  }
-
-  if(Array.isArray(tweet.thread) && tweet.thread.length){
+  // ---- 串推后续（thread） ----
+  if(Array.isArray(data.thread) && data.thread.length){
     lines.push('');
     lines.push('—— 串推后续 ——');
-    for(const t of tweet.thread){
+    for(const t of data.thread){
       if(t && t.text) lines.push(String(t.text).trim());
     }
   }
 
-  if(tweet.replies && Number(tweet.replies) > 0){
+  // ---- 回复列表（replies） ----
+  // v2 的 replies 字段可能是数组，也可能是分页结构，做兼容处理
+  const replies = Array.isArray(data.replies) ? data.replies : (data.replies?.items || []);
+  if(replies.length){
     lines.push('');
-    lines.push(`（此推文有 ${tweet.replies} 条回复。fxtwitter API 不提供回复列表，如需阅读回复，请截图后用「截图 OCR」识别。）`);
+    lines.push(`—— 回复（${replies.length} 条，按点赞数排序） ——`);
+    for(const r of replies){
+      const rAuthor = r.author || {};
+      const rName = rAuthor.name || rAuthor.screen_name || '匿名';
+      const rText = r.text || '';
+      if(rText){
+        lines.push(`【${rName}】`);
+        lines.push(String(rText).trim());
+        lines.push('');
+      }
+    }
+  } else {
+    // 没有拿到回复时，保留提示（fxtwitter 可能只返回“精选”回复）
+    const replyCount = status.replies || 0;
+    if(replyCount > 0){
+      lines.push('');
+      lines.push(`（此推文有 ${replyCount} 条回复，但 fxtwitter 未返回回复内容。如需完整回复，请截图后用「截图 OCR」识别。）`);
+    }
   }
 
-  return lines.join('\n');
+  // 清理多余空行
+  return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /* ================= 截图 OCR（Tesseract.js） ================= */
