@@ -892,7 +892,7 @@ async function tryRenderPitch(tok, pitchEl){
   if (!reading || !query) return;
   const moras = splitMora(reading);
   if (!moras.length) return;
-  // 划选合并后 mora 太长时跳过音调图，避免溢出小窗
+  // 合并词太长时跳过音调图，避免溢出小窗
   if (moras.length > 10) return;
   const result = fetchKanjiumPitch(query, reading);
   if (!result || result.pitch === null || result.pitch === undefined) return;
@@ -969,7 +969,6 @@ async function runAiExplain(tok, onUpdate, opts={}){
     if (p && p.pitch != null) pitchInfo = String(p.pitch);
   }catch(e){}
 
-  // 划选合并时，给 AI 额外说明
   const mergeNote = tok._mergeNote ? `\n- 备注：${tok._mergeNote}` : '';
 
   const prompt = `你是一位资深日语教练，正在帮助一位中级学习者（JLPT N3 水平）深入掌握一个单词。请用**简体中文**，针对下面这个词在给定句子中的用法，给出**结构化、有深度**的讲解，**总字数 450–550 字**。
@@ -1358,16 +1357,15 @@ function getSelectedTokenIndices(){
       }
     }catch(e){}
   }
-  // DOM 顺序通常已排序，但保险起见再排一次
   idxs.sort((a,b)=>a-b);
   return idxs;
 }
 
 /**
  * 根据划选的 token 列表构造一个虚拟 token：
- * - 0 个 token：用原始文本（可能选了非 token 区域）
- * - 1 个 token：用原始文本（尊重用户可能只选了一部分），但保留该 token 的读音/词性
- * - 2+ 个 token：合并 surface、reading、pos、posDetail
+ * - 0 个 token：用原始文本
+ * - 1 个 token：保留该 token 的读音/词性，surface 用原始文本
+ * - 2+ 个 token：合并 surface、reading、pos
  */
 function buildVirtualToken(rawText, tokIdxs){
   const toks = (tokIdxs||[]).map(i => state.allTokens[i]).filter(Boolean);
@@ -1448,7 +1446,7 @@ function buildPopupHtml({ main, reading, metaTags, showSent }){
     ${showSent ? '<div class="popup-sent hidden" id="popupSent"></div>' : ''}
     <div class="popup-links">
       <a href="https://cjjc.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日中</a>
-      <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weibo 日日</a>
+      <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(main)}" target="_blank" rel="noopener">コトバンク</a>
       <a href="https://jisho.org/search/${encodeURIComponent(main)}" target="_blank" rel="noopener">Jisho</a>
       <a href="https://en.wiktionary.org/wiki/${encodeURIComponent(main)}" target="_blank" rel="noopener">Wiktionary</a>
@@ -1568,7 +1566,6 @@ function showPopupByText(rawText, x, y, tokIdxs){
 
   const virtualTok = buildVirtualToken(text, tokIdxs || []);
 
-  // 标签
   let tags = '<span class="tag">划选</span>';
   if(virtualTok._tokCount >= 2){
     tags += `<span class="tag merge">${virtualTok._tokCount} 词合并</span>`;
@@ -1577,10 +1574,8 @@ function showPopupByText(rawText, x, y, tokIdxs){
     tags += `<span class="tag">${escapeHtml(virtualTok.pos)}</span>`;
   }
 
-  // 读音：合并后的读音，若与表面文本相同则省略显示
   const reading = virtualTok.reading && virtualTok.reading !== text ? virtualTok.reading : '';
 
-  // 划选模式下始终显示句子解析，划选文本即句子
   popup.innerHTML = buildPopupHtml({
     main: text,
     reading,
@@ -1618,13 +1613,10 @@ function showPopupByText(rawText, x, y, tokIdxs){
   popup.classList.remove('hidden');
   positionPopup(x,y);
 
-  // 音调：仅当是合并词或单个词，且读音不太长时尝试渲染
   tryRenderPitch(virtualTok, popup.querySelector('#popupPitch'));
 
   const defEl = popup.querySelector('#popupDef');
-  // 查词用合并后的 surface（多 token 合并的情况），单 token 或空 token 时用原始文本
   const query = virtualTok.surface || text;
-  // 若合并的是句子级（>15 字符或含句末标点），查词几乎不会命中，但仍尝试一次，让用户决定
   fetchDefinition(query, query)
     .then(r=>{
       defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`;
@@ -1985,4 +1977,62 @@ function openSettingsModal(){
     settings.apiModel = $('#setApiModel').value.trim() || DEFAULT_SETTINGS.apiModel;
     saveSettings(); pickVoice(); applySettings(); closeModal(); toast('设置已保存');
   };
-  $('#btnResetSettings').
+  $('#btnResetSettings').onclick=()=>{
+    if(!confirm('恢复默认设置？'))return;
+    const keep = { apiKey: settings.apiKey, apiBase: settings.apiBase, apiModel: settings.apiModel, voiceURI: settings.voiceURI };
+    settings = { ...DEFAULT_SETTINGS, ...keep };
+    saveSettings(); pickVoice(); applySettings(); closeModal(); toast('已恢复默认外观');
+  };
+}
+
+/* ================= 事件绑定 ================= */
+$('#btnLoad').onclick=openLoadModal;
+$('#btnSettings').onclick=openSettingsModal;
+$('#btnVocab').onclick=openVocabModal;
+$('#btnSpeak').onclick=startSpeak;
+$('#btnPause').onclick=pauseSpeak;
+$('#btnStop').onclick=stopSpeak;
+$('#btnSampleEmpty').onclick=()=>renderArticle(SAMPLE);
+
+$('#readerContent').addEventListener('click',e=>{
+  const selText = (window.getSelection()?.toString()||'').trim();
+  if(selText) return;
+  const tokEl=e.target.closest('.tok'); if(!tokEl)return;
+  const idx=parseInt(tokEl.dataset.i,10); if(Number.isNaN(idx))return;
+  showPopup(idx,e.clientX,e.clientY);
+});
+
+$('#readerContent').addEventListener('mouseup', e=>{
+  if(e.button !== 0) return;
+  setTimeout(()=>{
+    const sel = window.getSelection();
+    if(!sel || sel.isCollapsed) return;
+    const text = sel.toString().trim();
+    if(!text || text.length > 200) return;
+    if(!/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return;
+    let rect;
+    try{ rect = sel.getRangeAt(0).getBoundingClientRect(); }catch{ return; }
+    if(!rect || (!rect.width && !rect.height)) return;
+    const tokIdxs = getSelectedTokenIndices();
+    showPopupByText(text, rect.left + rect.width/2, rect.top, tokIdxs);
+  }, 10);
+});
+
+document.addEventListener('mousedown',e=>{
+  const popup=$('#popup'); if(popup.classList.contains('hidden'))return;
+  if(popup.contains(e.target))return;
+  if(e.target.closest?.('.tok'))return;
+  hidePopup();
+});
+
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){ closeModal(); hidePopup(); }
+});
+
+/* ================= 启动 ================= */
+applySettings(); updateVocabCount();
+loadKanjiumPitch().catch(()=>{});
+console.log('[日语阅读器] 已就绪。划选支持多词合并 + 句子解析。');
+</script>
+</body>
+</html>
