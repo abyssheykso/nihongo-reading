@@ -79,11 +79,11 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-close { border:none; background:transparent; font-size:16px; color:var(--fg-dim); padding:2px 6px; cursor:pointer; }
 .popup-meta { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
 .tag { display:inline-block; font-size:12px; padding:2px 8px; border-radius:10px; background:var(--bg); color:var(--fg-dim); border:1px solid var(--border); }
+.tag.merge { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
 .popup-def { padding:10px 12px; background:var(--bg); border-radius:8px; font-size:13.5px; line-height:1.8; min-height:40px; margin-bottom:10px; }
 .popup-def .loading { color:var(--fg-dim); font-style:italic; }
 .popup-def .src { font-size:11px; color:var(--fg-dim); margin-top:8px; text-align:right; }
 
-/* 音调图 */
 .popup-pitch { padding:8px 10px 6px; background:var(--bg); border-radius:8px; margin-bottom:8px; border-left:3px solid #e53935; }
 .pitch-label { font-size:10px; color:var(--fg-dim); margin-bottom:2px; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
 .pitch-label b { color:#e53935; font-weight:700; font-size:12px; }
@@ -99,15 +99,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .popup-links a { font-size:12px; color:var(--accent); text-decoration:none; padding:3px 8px; border:1px solid var(--border); border-radius:8px; }
 .popup-links a:hover { background:var(--bg); }
 
-/* AI 讲解 / 句子解析共用 */
-.popup-ai, .popup-sent {
-  margin-top:10px; padding:10px 12px; background:var(--bg); border-radius:8px;
-  font-size:13px; line-height:1.8; max-height:420px; overflow-y:auto;
-}
-.popup-ai .ai-header, .popup-sent .sent-header {
-  display:flex; align-items:center; justify-content:space-between;
-  margin-bottom:8px; font-size:12px; color:var(--fg-dim);
-}
+.popup-ai, .popup-sent { margin-top:10px; padding:10px 12px; background:var(--bg); border-radius:8px; font-size:13px; line-height:1.8; max-height:420px; overflow-y:auto; }
+.popup-ai .ai-header, .popup-sent .sent-header { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; font-size:12px; color:var(--fg-dim); }
 .popup-ai .ai-header button, .popup-sent .sent-header button { font-size:12px; padding:2px 8px; }
 .popup-ai .ai-loading, .popup-sent .sent-loading { color:var(--fg-dim); font-style:italic; }
 .popup-ai .ai-error, .popup-sent .sent-error { color:#d9534f; }
@@ -121,8 +114,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 .modal-body { padding:18px 20px 22px; }
 .hint { font-size:13px; color:var(--fg-dim); margin:0 0 12px; line-height:1.7; }
 .row-btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
-.tabs { display:flex; gap:6px; margin-bottom:14px; }
-.tab { border-radius:8px; font-size:13px; padding:6px 14px; background:transparent; border:1px solid var(--border); color:var(--fg-dim); cursor:pointer; }
+.tabs { display:flex; gap:6px; margin-bottom:14px; flex-wrap:wrap; }
+.tab { border-radius:8px; font-size:13px; padding:6px 12px; background:transparent; border:1px solid var(--border); color:var(--fg-dim); cursor:pointer; white-space:nowrap; }
 .tab.active { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
 
 .file-drop { border:2px dashed var(--border); border-radius:12px; padding:36px 20px; text-align:center; cursor:pointer; transition:all .15s; background:var(--bg); }
@@ -169,6 +162,8 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
   #readerWrap { padding:18px 16px 100px; }
   .popup { width:calc(100vw - 20px); }
   .setting-row label { flex:0 0 70px; }
+  .tabs { gap:4px; }
+  .tab { font-size:12px; padding:5px 9px; }
 }
 </style>
 </head>
@@ -192,7 +187,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
     <article id="readerContent">
       <div class="empty-hint">
         <h2>📖 日语阅读器 · 离线 SQLite 版</h2>
-        <p>点击「载入文本」粘贴文章、上传 TXT 文件，或载入示例。</p>
+        <p>点击「载入文本」粘贴文章、上传文件、解析推特链接或 OCR 截图。</p>
         <p style="font-size:13px">首次载入需初始化分词器和离线词典，请耐心等待。</p>
         <button id="btnSampleEmpty" class="primary">载入示例</button>
       </div>
@@ -206,6 +201,7 @@ body.vertical #readerContent p { margin:0 0 0 1.2em; }
 
 <script src="https://cdn.jsdelivr.net/npm/sql.js@1.10.2/dist/sql-wasm.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pako@2.1.0/dist/pako.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.5/dist/tesseract.min.js" defer></script>
 <script type="module">
 import * as kuromoji from 'https://cdn.jsdelivr.net/npm/@patdx/kuromoji@1.0.4/+esm';
 
@@ -280,7 +276,6 @@ function getAiCache(){ try{ return JSON.parse(localStorage.getItem(AI_CACHE_KEY)
 function saveAiCache(c){ try{ localStorage.setItem(AI_CACHE_KEY, JSON.stringify(c)); }catch{} }
 function aiCacheKey(word, sentence){ return word + '|' + (sentence||'').slice(0,40); }
 
-/* ================= 句子解析缓存（翻译 + 语法） ================= */
 const SENT_CACHE_KEY = 'jp_reader_sent_cache_v2';
 function getSentCache(){ try{ return JSON.parse(localStorage.getItem(SENT_CACHE_KEY)||'{}'); }catch{ return {}; } }
 function saveSentCache(c){ try{ localStorage.setItem(SENT_CACHE_KEY, JSON.stringify(c)); }catch{} }
@@ -321,12 +316,8 @@ function fetchKanjiumPitch(word, reading){
   const w = String(word||'').trim();
   const r = String(reading||'').trim();
   if(!w) return null;
-  if(r && KANJIUM_PITCH.has(w + '|' + r)){
-    return { pitch: KANJIUM_PITCH.get(w + '|' + r), source: 'Kanjium（本地）' };
-  }
-  if(KANJIUM_PITCH.has(w)){
-    return { pitch: KANJIUM_PITCH.get(w), source: 'Kanjium（本地）' };
-  }
+  if(r && KANJIUM_PITCH.has(w + '|' + r)) return { pitch: KANJIUM_PITCH.get(w + '|' + r), source: 'Kanjium（本地）' };
+  if(KANJIUM_PITCH.has(w)) return { pitch: KANJIUM_PITCH.get(w), source: 'Kanjium（本地）' };
   return null;
 }
 
@@ -336,7 +327,8 @@ const state = {
   db:null, zhGloss:null, dictReady:false, dictPromise:null, dictFailed:false,
   allTokens:[], sentences:[],
   speaking:false, paused:false, currentIdx:0, speakSeq:0,
-  voice:null, lastClick:{x:0,y:0}, diagAbort:null
+  voice:null, lastClick:{x:0,y:0}, diagAbort:null,
+  ocrWorker:null
 };
 
 /* ================= 语音 ================= */
@@ -645,9 +637,10 @@ async function runDiagnose(){
       push('  是否 SQLite: ' + (isSqlite(bytes) ? '是 ✔' : '否 ✘（建议「重试」）'));
     } else push('  无缓存');
   }catch(e){ push('  失败: ' + e.message); }
-  push(''); push('【5】sql.js 与 pako');
+  push(''); push('【5】sql.js / pako / tesseract');
   push('  sql.js 已加载: ' + (typeof initSqlJs === 'function' ? '是' : '否'));
   push('  pako 已加载: ' + (typeof pako === 'object' ? '是' : '否'));
+  push('  Tesseract 已加载: ' + (typeof Tesseract === 'object' ? '是' : '否'));
   push(''); push('【6】Kanjium 音调数据');
   push('  Map 大小: ' + KANJIUM_PITCH.size);
   flush();
@@ -899,6 +892,8 @@ async function tryRenderPitch(tok, pitchEl){
   if (!reading || !query) return;
   const moras = splitMora(reading);
   if (!moras.length) return;
+  // 划选合并后 mora 太长时跳过音调图，避免溢出小窗
+  if (moras.length > 10) return;
   const result = fetchKanjiumPitch(query, reading);
   if (!result || result.pitch === null || result.pitch === undefined) return;
   const hl = pitchToHL(result.pitch, moras.length);
@@ -974,6 +969,9 @@ async function runAiExplain(tok, onUpdate, opts={}){
     if (p && p.pitch != null) pitchInfo = String(p.pitch);
   }catch(e){}
 
+  // 划选合并时，给 AI 额外说明
+  const mergeNote = tok._mergeNote ? `\n- 备注：${tok._mergeNote}` : '';
+
   const prompt = `你是一位资深日语教练，正在帮助一位中级学习者（JLPT N3 水平）深入掌握一个单词。请用**简体中文**，针对下面这个词在给定句子中的用法，给出**结构化、有深度**的讲解，**总字数 450–550 字**。
 
 【词语信息】
@@ -985,7 +983,7 @@ async function runAiExplain(tok, onUpdate, opts={}){
 - 活用形：${tok.conjForm || '无'}
 - 原句：${sentence}
 - 参考释义：${existingDef || '无'}
-- Kanjium 音调：${pitchInfo || '未获取到，请凭知识库判断'}
+- Kanjium 音调：${pitchInfo || '未获取到，请凭知识库判断'}${mergeNote}
 
 请严格按以下 6 个板块输出，用「**1. 标题**」这种形式作为小标题：
 
@@ -1129,6 +1127,122 @@ async function renderArticle(text){
   if(!state.dictFailed) initOfflineDict().catch(()=>{});
 }
 
+/* ================= 推特链接解析（fxtwitter API） ================= */
+async function loadFromTwitter(url){
+  const raw = String(url||'').trim();
+  if(!raw) throw new Error('请输入推特链接');
+
+  let username = '', id = '';
+  let m = raw.match(/(?:twitter\.com|x\.com)\/([^\/?#]+)\/status\/(\d+)/);
+  if(m){
+    username = m[1];
+    id = m[2];
+  } else {
+    m = raw.match(/(?:twitter\.com|x\.com)\/i\/web\/status\/(\d+)/);
+    if(m){ id = m[1]; }
+  }
+  if(!id) throw new Error('无法解析推特链接，请确认格式为 https://x.com/用户/status/数字ID');
+
+  const apiUrl = username
+    ? `https://api.fxtwitter.com/${encodeURIComponent(username)}/status/${id}`
+    : `https://api.fxtwitter.com/status/${id}`;
+
+  setStatus('请求 fxtwitter…');
+
+  let data;
+  try{
+    const controller = new AbortController();
+    const timer = setTimeout(()=>controller.abort(), 10000);
+    try{
+      const res = await fetch(apiUrl, { signal: controller.signal });
+      if(!res.ok) throw new Error('HTTP ' + res.status);
+      data = await res.json();
+    }finally{
+      clearTimeout(timer);
+    }
+  }catch(e){
+    console.warn('[fxtwitter] 直连失败，尝试代理', e);
+    try{
+      const proxyUrl = PROXY + encodeURIComponent(apiUrl);
+      const res = await fetch(proxyUrl);
+      if(!res.ok) throw new Error('代理 HTTP ' + res.status);
+      const wrapper = await res.json();
+      data = JSON.parse(wrapper.contents || '{}');
+    }catch(e2){
+      throw new Error('fxtwitter 请求失败：' + e2.message);
+    }
+  }
+
+  if(!data || !data.tweet) throw new Error('未获取到推文内容（可能推文已被删除或账号私密）');
+
+  const tweet = data.tweet;
+  const lines = [];
+
+  const author = tweet.author || {};
+  const displayName = author.name || '';
+  const screenName = author.screen_name || author.screenName || '';
+  if(displayName || screenName){
+    lines.push(`【${displayName}${screenName ? ' @' + screenName : ''}】`);
+  }
+  if(tweet.text) lines.push(String(tweet.text).trim());
+
+  if(tweet.quote && tweet.quote.text){
+    lines.push('');
+    lines.push('—— 引用推文 ——');
+    const qAuthor = tweet.quote.author || {};
+    if(qAuthor.name) lines.push(`【${qAuthor.name}】`);
+    lines.push(String(tweet.quote.text).trim());
+  }
+
+  if(Array.isArray(tweet.thread) && tweet.thread.length){
+    lines.push('');
+    lines.push('—— 串推后续 ——');
+    for(const t of tweet.thread){
+      if(t && t.text) lines.push(String(t.text).trim());
+    }
+  }
+
+  if(tweet.replies && Number(tweet.replies) > 0){
+    lines.push('');
+    lines.push(`（此推文有 ${tweet.replies} 条回复。fxtwitter API 不提供回复列表，如需阅读回复，请截图后用「截图 OCR」识别。）`);
+  }
+
+  return lines.join('\n');
+}
+
+/* ================= 截图 OCR（Tesseract.js） ================= */
+async function ocrImage(file){
+  if(typeof Tesseract === 'undefined'){
+    throw new Error('Tesseract.js 未加载完成或 CDN 不可达，请稍后再试');
+  }
+  if(!file) throw new Error('未选择图片');
+  if(file.size > 20 * 1024 * 1024) throw new Error('图片超过 20 MB，请压缩后再试');
+
+  setStatus('OCR 初始化中…');
+
+  let worker = state.ocrWorker;
+  if(!worker){
+    worker = await Tesseract.createWorker('jpn', 1, {
+      logger: m => {
+        if(!m || !m.status) return;
+        if(m.status === 'recognizing text'){
+          setStatus(`OCR 识别中… ${Math.round((m.progress||0) * 100)}%`);
+        } else if(m.status === 'loading language traineddata' || m.status === 'loading language traineddata (from cache)'){
+          setStatus(`加载日语语言包… ${Math.round((m.progress||0) * 100)}%`);
+        } else {
+          setStatus(`OCR：${m.status}`);
+        }
+      }
+    });
+    state.ocrWorker = worker;
+  }
+
+  try{
+    const { data: { text } } = await worker.recognize(file);
+    return String(text || '').trim();
+  }finally{}
+}
+
 /* ================= 朗读 / 暂停 / 停止 ================= */
 function highlightSentence(si){
   state.allTokens.forEach(t=>t.el?.classList.remove('hl'));
@@ -1228,6 +1342,82 @@ function speakWord(text){
   speechSynthesis.speak(u);
 }
 
+/* ================= 划选：选区 token 收集 + 虚拟词构造 ================= */
+function getSelectedTokenIndices(){
+  const sel = window.getSelection();
+  if(!sel || sel.isCollapsed) return [];
+  let range;
+  try{ range = sel.getRangeAt(0); }catch{ return []; }
+  const tokEls = $$('#readerContent .tok');
+  const idxs = [];
+  for(const el of tokEls){
+    try{
+      if(range.intersectsNode(el)){
+        const i = parseInt(el.dataset.i, 10);
+        if(!isNaN(i)) idxs.push(i);
+      }
+    }catch(e){}
+  }
+  // DOM 顺序通常已排序，但保险起见再排一次
+  idxs.sort((a,b)=>a-b);
+  return idxs;
+}
+
+/**
+ * 根据划选的 token 列表构造一个虚拟 token：
+ * - 0 个 token：用原始文本（可能选了非 token 区域）
+ * - 1 个 token：用原始文本（尊重用户可能只选了一部分），但保留该 token 的读音/词性
+ * - 2+ 个 token：合并 surface、reading、pos、posDetail
+ */
+function buildVirtualToken(rawText, tokIdxs){
+  const toks = (tokIdxs||[]).map(i => state.allTokens[i]).filter(Boolean);
+
+  if(toks.length === 0){
+    return {
+      surface: rawText, reading: '', pos: '', posDetail: '',
+      basic: rawText, conjType: '', conjForm: '', sentIdx: -1,
+      _virtual: true, _tokCount: 0
+    };
+  }
+
+  if(toks.length === 1){
+    const t = toks[0];
+    return {
+      surface: rawText,
+      reading: t.reading,
+      pos: t.pos,
+      posDetail: t.posDetail,
+      basic: t.basic,
+      conjType: '', conjForm: '',
+      sentIdx: t.sentIdx,
+      _virtual: true, _tokCount: 1
+    };
+  }
+
+  // 多 token 合并
+  const surface = toks.map(t => t.surface).join('');
+  const readingParts = toks.map(t => t.reading).filter(Boolean);
+  const reading = readingParts.join('');
+  const posSet = new Set();
+  const posDetailSet = new Set();
+  toks.forEach(t => {
+    if(t.pos) posSet.add(t.pos);
+    if(t.posDetail) posDetailSet.add(t.posDetail);
+  });
+  return {
+    surface,
+    reading,
+    pos: [...posSet].join('/'),
+    posDetail: [...posDetailSet].join('/'),
+    basic: surface,
+    conjType: '', conjForm: '',
+    sentIdx: toks[0].sentIdx,
+    _virtual: true,
+    _tokCount: toks.length,
+    _mergeNote: `这是用户划选的 ${toks.length} 个连续分词被合并为一个整体。原分词为：${toks.map(t=>t.surface).join(' | ')}。请把这个整体当作一个词/短语来分析。`
+  };
+}
+
 /* ================= 小窗 ================= */
 function positionPopup(x,y){
   const p=$('#popup'); const rect=p.getBoundingClientRect(); const pad=12;
@@ -1258,7 +1448,7 @@ function buildPopupHtml({ main, reading, metaTags, showSent }){
     ${showSent ? '<div class="popup-sent hidden" id="popupSent"></div>' : ''}
     <div class="popup-links">
       <a href="https://cjjc.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日中</a>
-      <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weblio 日日</a>
+      <a href="https://www.weblio.jp/content/${encodeURIComponent(main)}" target="_blank" rel="noopener">Weibo 日日</a>
       <a href="https://kotobank.jp/word/${encodeURIComponent(main)}" target="_blank" rel="noopener">コトバンク</a>
       <a href="https://jisho.org/search/${encodeURIComponent(main)}" target="_blank" rel="noopener">Jisho</a>
       <a href="https://en.wiktionary.org/wiki/${encodeURIComponent(main)}" target="_blank" rel="noopener">Wiktionary</a>
@@ -1366,29 +1556,85 @@ function showPopup(tokIdx,x,y){
     });
 }
 
-function showPopupByText(rawText, x, y){
+/**
+ * 划选弹窗：把选区内的 token 合并为一个虚拟词，
+ * 查词用合并后的 surface，句子解析用划选文本本身。
+ */
+function showPopupByText(rawText, x, y, tokIdxs){
   const text = String(rawText||'').trim();
   if(!text) return;
   state.lastClick={x,y};
   const popup=$('#popup');
-  const tmpTok = { surface:text, reading:'', pos:'', posDetail:'', basic:text, conjType:'', conjForm:'', sentIdx:-1 };
-  popup.innerHTML = buildPopupHtml({ main: text, reading:'', metaTags: '<span class="tag">划选</span>', showSent: false });
+
+  const virtualTok = buildVirtualToken(text, tokIdxs || []);
+
+  // 标签
+  let tags = '<span class="tag">划选</span>';
+  if(virtualTok._tokCount >= 2){
+    tags += `<span class="tag merge">${virtualTok._tokCount} 词合并</span>`;
+  }
+  if(virtualTok.pos){
+    tags += `<span class="tag">${escapeHtml(virtualTok.pos)}</span>`;
+  }
+
+  // 读音：合并后的读音，若与表面文本相同则省略显示
+  const reading = virtualTok.reading && virtualTok.reading !== text ? virtualTok.reading : '';
+
+  // 划选模式下始终显示句子解析，划选文本即句子
+  popup.innerHTML = buildPopupHtml({
+    main: text,
+    reading,
+    metaTags: tags,
+    showSent: true
+  });
+
   popup.querySelector('.popup-close').onclick=hidePopup;
   popup.querySelector('[data-act="speak"]').onclick=()=>speakWord(text);
   popup.querySelector('[data-act="add"]').onclick=()=>{
     const v=getVocab();
-    if(v.find(x=>x.surface===text && x.basic===text)){ toast('已在生词本中'); return; }
-    v.push({ id:Date.now()+Math.random(), surface:text, reading:'', basic:text, pos:'', addedAt:Date.now() });
+    const basic = virtualTok.basic || text;
+    if(v.find(x=>x.surface===text && x.basic===basic)){ toast('已在生词本中'); return; }
+    v.push({
+      id:Date.now()+Math.random(),
+      surface:text,
+      reading: virtualTok.reading || '',
+      basic,
+      pos: virtualTok.pos || '',
+      addedAt:Date.now()
+    });
     saveVocab(v); toast('已加入生词本');
   };
-  attachAiHandler({ tok: tmpTok, aiEl: popup.querySelector('#popupAi'), aiBtn: popup.querySelector('[data-act="ai"]') });
+  attachAiHandler({
+    tok: virtualTok,
+    aiEl: popup.querySelector('#popupAi'),
+    aiBtn: popup.querySelector('[data-act="ai"]')
+  });
+  attachSentHandler({
+    sentence: text,
+    sentEl: popup.querySelector('#popupSent'),
+    sentBtn: popup.querySelector('[data-act="sent"]')
+  });
+
   popup.classList.remove('hidden');
   positionPopup(x,y);
+
+  // 音调：仅当是合并词或单个词，且读音不太长时尝试渲染
+  tryRenderPitch(virtualTok, popup.querySelector('#popupPitch'));
+
   const defEl = popup.querySelector('#popupDef');
-  fetchDefinition(text, text)
-    .then(r=>{ defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`; positionPopup(state.lastClick.x, state.lastClick.y); })
-    .catch(err=>{ defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span><div class="src">可点下方链接或「AI 讲解」</div>`; });
+  // 查词用合并后的 surface（多 token 合并的情况），单 token 或空 token 时用原始文本
+  const query = virtualTok.surface || text;
+  // 若合并的是句子级（>15 字符或含句末标点），查词几乎不会命中，但仍尝试一次，让用户决定
+  fetchDefinition(query, query)
+    .then(r=>{
+      defEl.innerHTML = `<div>${escapeHtml(r.text)}</div><div class="src">来源：${escapeHtml(r.source)}</div>`;
+      positionPopup(state.lastClick.x, state.lastClick.y);
+    })
+    .catch(err=>{
+      defEl.innerHTML = `<span class="loading">${escapeHtml(err.message)}</span><div class="src">可点下方链接、AI 讲解或「句子解析」</div>`;
+    });
 }
+
 function hidePopup(){ $('#popup').classList.add('hidden'); }
 
 /* ================= 生词本 ================= */
@@ -1445,7 +1691,10 @@ function openLoadModal(){
       <div class="tabs">
         <button class="tab active" data-tab="file">上传文件</button>
         <button class="tab" data-tab="paste">粘贴文本</button>
+        <button class="tab" data-tab="twitter">推特链接</button>
+        <button class="tab" data-tab="ocr">截图 OCR</button>
       </div>
+
       <div class="tab-panel" data-panel="file">
         <div class="file-drop" id="fileDrop">
           <div class="file-icon">📁</div>
@@ -1458,6 +1707,7 @@ function openLoadModal(){
         </div>
         <div id="fileInfo" class="file-info hidden"></div>
       </div>
+
       <div class="tab-panel hidden" data-panel="paste">
         <p class="hint">粘贴日语正文。</p>
         <textarea id="pasteArea" rows="10" placeholder="在此粘贴日语文本..."></textarea>
@@ -1465,6 +1715,35 @@ function openLoadModal(){
           <button id="btnParse" class="primary">解析并阅读</button>
           <button id="btnSample">填入示例</button>
         </div>
+      </div>
+
+      <div class="tab-panel hidden" data-panel="twitter">
+        <p class="hint">
+          输入推文链接（<code>twitter.com</code> 或 <code>x.com</code>），通过 fxtwitter API 获取推文正文。
+          串推和引用推文会一并读取；<b>推文下方的回复列表无法通过公开 API 自动获取</b>，如需阅读回复，请截图后用「截图 OCR」。
+        </p>
+        <input type="url" id="twitterUrl" placeholder="https://x.com/username/status/1234567890" style="width:100%">
+        <div class="row-btns">
+          <button id="btnLoadTwitter" class="primary">解析推特</button>
+        </div>
+        <div id="twitterInfo" class="file-info hidden"></div>
+      </div>
+
+      <div class="tab-panel hidden" data-panel="ocr">
+        <p class="hint">
+          上传或拖拽截图（PNG / JPG / WEBP），使用 Tesseract.js 在浏览器本地识别日语文字。
+          <b>首次识别需加载日语语言包（约 15 MB）</b>，之后会缓存复用。识别结果会直接进入阅读器，可继续查词、AI 讲解。
+        </p>
+        <div class="file-drop" id="ocrDrop">
+          <div class="file-icon">📷</div>
+          <div class="file-title">点击选择，或拖拽截图到此</div>
+          <div class="file-hint">
+            支持 PNG / JPG / WEBP<br>
+            建议图片清晰、字体标准（手写体识别率较低）
+          </div>
+          <input type="file" id="ocrInput" accept="image/*" class="hidden">
+        </div>
+        <div id="ocrInfo" class="file-info hidden"></div>
       </div>
     </div>
   `);
@@ -1475,6 +1754,7 @@ function openLoadModal(){
     };
   });
   $('#modalBox [data-close]').onclick=closeModal;
+
   const drop = $('#fileDrop');
   const input = $('#fileInput');
   const info = $('#fileInfo');
@@ -1511,11 +1791,71 @@ function openLoadModal(){
     const f = e.dataTransfer.files && e.dataTransfer.files[0];
     if(f) handleFile(f);
   };
+
   $('#btnSample').onclick=()=>{ $('#pasteArea').value=SAMPLE; };
   $('#btnParse').onclick=()=>{
     const raw=$('#pasteArea').value.trim();
     if(!raw){ toast('请先粘贴文本'); return; }
     closeModal(); renderArticle(raw);
+  };
+
+  $('#btnLoadTwitter').onclick=async()=>{
+    const url = $('#twitterUrl').value.trim();
+    const tInfo = $('#twitterInfo');
+    if(!url){ toast('请输入推特链接'); return; }
+    tInfo.classList.remove('hidden');
+    tInfo.innerHTML = '正在请求 fxtwitter API…';
+    try{
+      const text = await loadFromTwitter(url);
+      if(!text || !text.trim()) throw new Error('解析结果为空');
+      tInfo.innerHTML = `已获取 ${text.length.toLocaleString()} 字符<br>正在分词渲染…`;
+      closeModal();
+      toast('正在解析推文…', 1500);
+      await renderArticle(text);
+      setStatus('已载入推文');
+      setTimeout(()=>{ if($('#status')?.textContent==='已载入推文') setStatus(''); }, 4000);
+    }catch(err){
+      tInfo.innerHTML = `<span style="color:#d9534f">失败：${escapeHtml(err.message)}</span>`;
+      console.error(err);
+    }
+  };
+
+  const ocrDrop = $('#ocrDrop');
+  const ocrInput = $('#ocrInput');
+  const ocrInfo = $('#ocrInfo');
+  const handleOcrFile = async (file)=>{
+    if(!file) return;
+    if(!file.type || !file.type.startsWith('image/')){ toast('请选择图片文件'); return; }
+    if(file.size > 20*1024*1024){ toast('图片超过 20 MB，请压缩后再试', 4000); return; }
+    ocrDrop.classList.add('hidden');
+    ocrInfo.classList.remove('hidden');
+    ocrInfo.innerHTML = `<b>${escapeHtml(file.name)}</b>（${fmtMB(file.size)}）<br>正在启动 OCR…`;
+    try{
+      const text = await ocrImage(file);
+      if(!text || !text.trim()) throw new Error('识别结果为空，可能图片中没有日语文字');
+      const charCount = text.length;
+      const lineCount = (text.match(/\n/g)||[]).length + 1;
+      ocrInfo.innerHTML = `<b>${escapeHtml(file.name)}</b>（${fmtMB(file.size)}）<br>
+        识别到 <b>${charCount.toLocaleString()}</b> 字符 · ${lineCount.toLocaleString()} 行<br>
+        <span style="color:var(--fg-dim);font-size:12px">正在分词渲染，请稍候…</span>`;
+      closeModal();
+      toast('OCR 完成，正在渲染…', 1500);
+      await renderArticle(text);
+      setStatus('OCR 完成');
+      setTimeout(()=>{ if($('#status')?.textContent==='OCR 完成') setStatus(''); }, 4000);
+    }catch(err){
+      ocrInfo.innerHTML = `<span style="color:#d9534f">识别失败：${escapeHtml(err.message)}</span>`;
+      console.error(err);
+    }
+  };
+  ocrDrop.onclick = ()=>ocrInput.click();
+  ocrInput.onchange = ()=>{ const f = ocrInput.files && ocrInput.files[0]; if(f) handleOcrFile(f); };
+  ocrDrop.ondragover = (e)=>{ e.preventDefault(); ocrDrop.classList.add('dragover'); };
+  ocrDrop.ondragleave = ()=>{ ocrDrop.classList.remove('dragover'); };
+  ocrDrop.ondrop = (e)=>{
+    e.preventDefault(); ocrDrop.classList.remove('dragover');
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) handleOcrFile(f);
   };
 }
 
@@ -1548,7 +1888,7 @@ function openSettingsModal(){
       </div>
       <p class="hint" style="margin-top:4px">
         · Base URL 通常填到 <code>/v1</code>。<br>
-        · AI 讲解与句子解析共用此配置，结果分别缓存，不会重复调用。
+        · AI 讲解与句子解析共用此配置，结果分别缓存。
       </p>
 
       <div class="section-title">音调与词典</div>
@@ -1645,57 +1985,4 @@ function openSettingsModal(){
     settings.apiModel = $('#setApiModel').value.trim() || DEFAULT_SETTINGS.apiModel;
     saveSettings(); pickVoice(); applySettings(); closeModal(); toast('设置已保存');
   };
-  $('#btnResetSettings').onclick=()=>{
-    if(!confirm('恢复默认设置？'))return;
-    const keep = { apiKey: settings.apiKey, apiBase: settings.apiBase, apiModel: settings.apiModel, voiceURI: settings.voiceURI };
-    settings = { ...DEFAULT_SETTINGS, ...keep };
-    saveSettings(); pickVoice(); applySettings(); closeModal(); toast('已恢复默认外观');
-  };
-}
-
-/* ================= 事件绑定 ================= */
-$('#btnLoad').onclick=openLoadModal;
-$('#btnSettings').onclick=openSettingsModal;
-$('#btnVocab').onclick=openVocabModal;
-$('#btnSpeak').onclick=startSpeak;
-$('#btnPause').onclick=pauseSpeak;
-$('#btnStop').onclick=stopSpeak;
-$('#btnSampleEmpty').onclick=()=>renderArticle(SAMPLE);
-$('#readerContent').addEventListener('click',e=>{
-  const selText = (window.getSelection()?.toString()||'').trim();
-  if(selText) return;
-  const tokEl=e.target.closest('.tok'); if(!tokEl)return;
-  const idx=parseInt(tokEl.dataset.i,10); if(Number.isNaN(idx))return;
-  showPopup(idx,e.clientX,e.clientY);
-});
-$('#readerContent').addEventListener('mouseup', e=>{
-  if(e.button !== 0) return;
-  setTimeout(()=>{
-    const sel = window.getSelection();
-    if(!sel || sel.isCollapsed) return;
-    const text = sel.toString().trim();
-    if(!text || text.length>40) return;
-    if(!/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return;
-    let rect;
-    try{ rect = sel.getRangeAt(0).getBoundingClientRect(); }catch{ return; }
-    if(!rect || (!rect.width && !rect.height)) return;
-    showPopupByText(text, rect.left + rect.width/2, rect.top);
-  }, 10);
-});
-document.addEventListener('mousedown',e=>{
-  const popup=$('#popup'); if(popup.classList.contains('hidden'))return;
-  if(popup.contains(e.target))return;
-  if(e.target.closest?.('.tok'))return;
-  hidePopup();
-});
-document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){ closeModal(); hidePopup(); }
-});
-
-/* ================= 启动 ================= */
-applySettings(); updateVocabCount();
-loadKanjiumPitch().catch(()=>{});
-console.log('[日语阅读器] 已就绪。句子解析 = 翻译 + 语法。');
-</script>
-</body>
-</html>
+  $('#btnResetSettings').
